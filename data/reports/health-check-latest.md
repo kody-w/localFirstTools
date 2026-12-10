@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-09T19:45:22.768Z_
+_Generated: 2026-12-10T21:43:27.731Z_
 
 - **Total**: 753
-- **Pass**: 510 (67.7%)
-- **Fail**: 243
-- **Avg load time**: 2696ms
+- **Pass**: 511 (67.9%)
+- **Fail**: 242
+- **Avg load time**: 2670ms
 
 ## Failing apps
 
@@ -118,13 +118,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12118 |
-| `chrome-extension-build/apps/education/nexus.html` | 12080 |
-| `v2/apps/uncategorized/shader-playground.html` | 12077 |
-| `v2/apps/experimental_ai/nexus.html` | 12055 |
-| `v2/apps/experimental_ai/pipboy-interface.html` | 12051 |
-| `v2/apps/creative_tools/mind-palace-3d.html` | 12041 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12039 |
-| `v2/apps/experimental_ai/complete-implementation.html` | 12037 |
-| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12035 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12034 |
+| `v86-master/examples/async_load.html` | 13052 |
+| `v2/apps/simulations/cellular-multiverse.html` | 12469 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12082 |
+| `v2/apps/experimental_ai/complete-implementation.html` | 12047 |
+| `v2/apps/uncategorized/shader-playground.html` | 12040 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12040 |
+| `v2/apps/uncategorized/3d-file-explorer.html` | 12037 |
+| `apps/games/nexus.html` | 12026 |
+| `exhibitions/the-arcade/slow-light-aquarium.html` | 12026 |
+| `v2/apps/simulations/nano-banana-chat-app.html` | 12025 |
