@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-13T20:42:47.545Z_
+_Generated: 2026-12-14T23:57:55.254Z_
 
 - **Total**: 753
-- **Pass**: 511 (67.9%)
-- **Fail**: 242
-- **Avg load time**: 2669ms
+- **Pass**: 510 (67.7%)
+- **Fail**: 243
+- **Avg load time**: 2643ms
 
 ## Failing apps
 
@@ -118,13 +118,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v86-master/examples/async_load.html` | 12404 |
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12072 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12055 |
-| `v2/apps/uncategorized/shader-playground.html` | 12035 |
-| `v2/apps/experimental_ai/nexus.html` | 12034 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12032 |
-| `exhibitions/the-arcade/pulse-garden.html` | 12030 |
-| `chrome-extension-build/apps/education/pipboy-interface.html` | 12030 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12028 |
-| `v2/apps/audio_music/audio-reactive-fractal.html` | 12027 |
+| `v86-master/examples/async_load.html` | 12228 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12070 |
+| `v2/apps/audio_music/audio-reactive-fractal.html` | 12062 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12057 |
+| `exhibitions/the-arcade/pulse-garden.html` | 12029 |
+| `v2/apps/simulations/nano-banana-chat-app.html` | 12028 |
+| `v2/apps/uncategorized/3d-file-explorer.html` | 12028 |
+| `apps/games/nexus.html` | 12027 |
+| `exhibitions/the-arcade/slow-light-aquarium.html` | 12027 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12027 |
