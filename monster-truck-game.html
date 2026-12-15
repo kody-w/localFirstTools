@@ -938,8 +938,7 @@
         let touchStartX = 0;
         let isBoosting = false;
 
-        // Frame rate limiting (fixes 120Hz display speed)
-        let lastFrameTime = 0;
+        let lastFrameTime = null, frameDebt = 0, frameRequest = null, raceTime = 0;
         const TARGET_FPS = 60;
         const FRAME_DURATION = 1000 / TARGET_FPS; // ~16.67ms
 
@@ -1127,6 +1126,19 @@
             truck.targetX = truck.x;
             truck.speed = 0;
             truck.invulnerable = false;
+            truck.invulnerableTimer = 0;
+            raceTime = 0;
+            comboState.count = 0;
+            comboState.lastCoinTime = nearMissState.lastNearMissTime = -Infinity;
+            floatingTexts = [];
+            lastAnnouncedMilestone = 0;
+            lastDisplayedLevel = 1;
+            slowMotion = { active: false, factor: 1, duration: 0, frameCount: 0 };
+            screenShake = { intensity: 0, duration: 0 };
+            damageFlash.alpha = 0;
+            const indicator = document.getElementById('powerupIndicator');
+            indicator.style.display = 'none';
+            indicator.classList.remove('urgent');
 
             obstacles = [];
             collectibles = [];
@@ -1144,8 +1156,7 @@
             document.getElementById('hud').classList.remove('hidden');
 
             updateHUD();
-            lastFrameTime = 0; // Reset for frame rate limiting
-            requestAnimationFrame(gameLoop);
+            startClock();
         }
 
         function pauseGame() {
@@ -1164,8 +1175,7 @@
                 gameState = 'playing';
                 releaseFocusTrap();
                 document.getElementById('pauseMenu').classList.add('hidden');
-                lastFrameTime = 0; // Reset for frame rate limiting after pause
-                requestAnimationFrame(gameLoop);
+                startClock();
             }
         }
 
@@ -1507,7 +1517,7 @@
 
         // ============= COMBO SYSTEM =============
         function registerCoinCollect() {
-            const now = Date.now();
+            const now = raceTime;
             if (now - comboState.lastCoinTime < comboState.comboWindow) {
                 comboState.count++;
                 if (comboState.count >= 3) {
@@ -1568,7 +1578,7 @@
 
         // ============= NEAR MISS SYSTEM =============
         function checkNearMiss(obs) {
-            const now = Date.now();
+            const now = raceTime;
             if (now - nearMissState.lastNearMissTime < nearMissState.cooldown) return;
 
             // Check if obstacle is close but not colliding (30-50px proximity)
@@ -2402,17 +2412,15 @@
         }
 
         // ============= GAME LOOP =============
-        function gameLoop(timestamp = 0) {
-            if (gameState !== 'playing') return;
+        function startClock() {
+            if (frameRequest !== null) cancelAnimationFrame(frameRequest);
+            lastFrameTime = null;
+            frameDebt = 0;
+            frameRequest = requestAnimationFrame(gameLoop);
+        }
 
-            // Frame rate limiting for consistent speed on 120Hz+ displays
-            const deltaTime = timestamp - lastFrameTime;
-            if (deltaTime < FRAME_DURATION) {
-                requestAnimationFrame(gameLoop);
-                return; // Skip frame if running too fast
-            }
-            lastFrameTime = timestamp;
-
+        function stepRace() {
+            raceTime += FRAME_DURATION;
             // Apply slow motion effect with deterministic frame counting
             let shouldUpdate = true;
             if (slowMotion.active) {
@@ -2428,9 +2436,23 @@
 
             // Always update visual effects
             updateEffects();
-            render();
+        }
 
-            requestAnimationFrame(gameLoop);
+        function gameLoop(timestamp) {
+            frameRequest = null;
+            if (gameState !== 'playing') return;
+            const first = lastFrameTime === null;
+            // Carry fractional ticks, but never race through more than 100 ms after a stall.
+            if (!first) frameDebt += Math.min(100, Math.max(0, timestamp - lastFrameTime));
+            lastFrameTime = timestamp;
+            let draw = first;
+            while (frameDebt + 1e-7 >= FRAME_DURATION && gameState === 'playing') {
+                frameDebt -= FRAME_DURATION;
+                stepRace();
+                draw = true;
+            }
+            if (draw) render();
+            if (gameState === 'playing') frameRequest = requestAnimationFrame(gameLoop);
         }
 
         // ============= EVENT LISTENERS =============
