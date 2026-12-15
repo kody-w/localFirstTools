@@ -60,6 +60,13 @@ require('node:vm').runInThisContext(
   assert.equal(skyCircuitRoute(layoutLap).scale,.8);
   assert.equal(skyCircuitRoute({...layoutLap,splits:[1,2,5]}),null);
   assert.equal(skyCircuitRoute({...layoutLap,course:'AC1-6-00'}),null);
+  const series=twinStages.map(({code},i)=>({...layoutLap,course:code.toLowerCase(),
+    time:20,points:[[0,0,-10,3],[20,0,-10,3]],splits:Array.from({length:[6,7,10][i]},(_,j)=>j+1)}));
+  assert(validSkySeries(series));
+  assert(!validSkySeries(series.slice(1)));
+  assert(!validSkySeries([...series].reverse()));
+  series[2].points.pop();
+  assert(!validSkySeries(series));
   assert.equal(JSON.stringify(adapted.frames[0]),'{"t":0,"p":[0,1.8,6]}');
   assert.equal(JSON.stringify(adapted.frames[1]),'{"t":3,"p":[5,5.55,2]}');
   sky.points[1][2]=300;
