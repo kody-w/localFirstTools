@@ -9,6 +9,9 @@ import re
 from html.parser import HTMLParser
 
 REVIEWED_PRIMARIES = {
+    "apps/creative/genetic-art-breeder.html",
+    "apps/creative/magnetic-field-painter.html",
+    "exhibitions/simulation-lab/quantum-garden.html",
     "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html",
     "exhibitions/simulation-lab/sky-realms-game.html",
     "monster-truck-game.html",
