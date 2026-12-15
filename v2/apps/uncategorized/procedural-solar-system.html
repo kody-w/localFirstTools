@@ -34,7 +34,14 @@
             margin-bottom: 10px;
         }
 
-        #share-seed { pointer-events:auto; margin-top:8px; font-size:12px; padding:6px 10px }
+        #share-seed,#atlas-open { pointer-events:auto; margin-top:8px; font-size:12px; padding:6px 10px }
+        #atlas { margin:auto; width:min(94vw,1080px); max-height:94dvh; overflow:auto;
+            box-sizing:border-box; padding:16px; background:#091625; color:#e5faff;
+            border:1px solid #5799bb; border-radius:14px; text-align:center }
+        #atlas::backdrop { background:#000a }
+        #atlas-map { display:block; position:static; width:100%; height:auto; margin:12px auto;
+            cursor:crosshair; touch-action:manipulation; pointer-events:auto }
+        #atlas-readout { display:block; margin:10px; font:14px monospace }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -888,7 +895,7 @@
         #tour-nav { pointer-events:auto; margin-top:8px }
         #tour-story { display:block; color:#c4f9ff; line-height:1.45; margin-bottom:6px }
         #tour-nav button { padding:9px 12px }
-        body.touring #info > :not(#tour-nav):not(#share-seed), body.touring #view-mode,
+        body.touring #info > :not(#tour-nav):not(#share-seed):not(#atlas-open), body.touring #view-mode,
         body.touring #back-btn, body.touring #click-hint { display:none }
         @media (max-width: 768px) {
             body.touring #detail-panel, body.touring .data-controls { display:none }
@@ -954,6 +961,7 @@
         <div id="system-stats"></div>
         <div id="elapsed-time" aria-live="off">Elapsed: 0 years</div>
         <button id="share-seed" class="secondary" hidden></button>
+        <button id="atlas-open" class="secondary" hidden>Surface map</button>
         <nav id="tour-nav" aria-label="Guided orbit tour">
             <span id="tour-story" role="status"></span>
             <button id="tour-prev" hidden>Previous</button>
@@ -962,6 +970,13 @@
         </nav>
     </div>
 
+    <dialog id="atlas" aria-labelledby="atlas-title">
+        <h2 id="atlas-title"></h2>
+        <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
+        <output id="atlas-readout"></output>
+        <button id="atlas-save">Save map PNG</button>
+        <button id="atlas-close" class="secondary">Return to orbit</button>
+    </dialog>
     <div id="view-mode">Orbiting: <span id="view-target"></span></div>
 
     <button id="back-btn">Back to System View</button>
@@ -1426,7 +1441,60 @@
 
         function labelShare(view) {
             shareSeed.textContent = currentSeed === null ? '' : `Copy ${view} link · ${currentSeed}`;
+            document.getElementById('atlas-open').hidden = view!=='planet' && view!=='moon';
         }
+
+        const atlasDialog = document.getElementById('atlas');
+        const atlasMap = document.getElementById('atlas-map');
+        let atlasX = 0, atlasY = 0;
+        function inspectSurface(x,y) {
+            const {width,height} = atlasMap;
+            atlasX = (Math.floor(x)+width)%width;
+            atlasY = Math.max(0,Math.min(height-1,Math.floor(y)));
+            const ctx = atlasMap.getContext('2d');
+            ctx.drawImage(focusedObject.material.map.image,0,0);
+            const rgb = ctx.getImageData(atlasX,atlasY,1,1).data;
+            const hex = Array.from(rgb.slice(0,3),c=>c.toString(16).padStart(2,'0')).join('');
+            const lat = 90-180*(atlasY+.5)/height, lon = 360*(atlasX+.5)/width-180;
+            document.getElementById('atlas-readout').textContent =
+                `${Math.abs(lat).toFixed(1)}°${lat<0?'S':'N'} · ${Math.abs(lon).toFixed(1)}°${lon<0?'W':'E'} · #${hex}`;
+            ctx.beginPath();
+            ctx.arc(atlasX,atlasY,Math.max(4,width/80),0,Math.PI*2);
+            ctx.lineWidth = width/240;
+            ctx.strokeStyle = '#091625';
+            ctx.stroke();
+            ctx.lineWidth /= 2;
+            ctx.strokeStyle = 'white';
+            ctx.stroke();
+        }
+        document.getElementById('atlas-open').onclick = ()=>{
+            const image = focusedObject.material.map.image;
+            atlasMap.width = image.width;
+            atlasMap.height = image.height;
+            document.getElementById('atlas-title').textContent = focusedObject.userData.data.name;
+            inspectSurface(image.width/2,image.height/2);
+            atlasDialog.showModal();
+            atlasMap.focus();
+        };
+        atlasMap.onclick = event=>{
+            const box = atlasMap.getBoundingClientRect();
+            inspectSurface((event.clientX-box.left)*atlasMap.width/box.width,
+                           (event.clientY-box.top)*atlasMap.height/box.height);
+        };
+        atlasMap.onkeydown = event=>{
+            const move = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+            if (!move) return;
+            event.preventDefault();
+            const step = event.shiftKey ? 1 : atlasMap.width/64;
+            inspectSurface(atlasX+move[0]*step,atlasY+move[1]*step);
+        };
+        document.getElementById('atlas-close').onclick = ()=>atlasDialog.close();
+        document.getElementById('atlas-save').onclick = ()=>{
+            const link = document.createElement('a');
+            link.download = `surface-${currentSeed ?? 'local'}-${focusedAddress()}.png`;
+            link.href = focusedObject.material.map.image.toDataURL('image/png');
+            link.click();
+        };
 
         function focusedAddress() {
             if (!focusedObject) return '';
@@ -2601,6 +2669,7 @@
 
         // Enhanced keyboard shortcuts
         document.addEventListener('keydown', (e) => {
+            if (atlasDialog.open) return;
             // Don't handle if typing in an input
             if (e.target.tagName === 'INPUT' ||
                 (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' '))) return;
