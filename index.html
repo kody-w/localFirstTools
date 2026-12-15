@@ -2810,6 +2810,7 @@
         #play-reader { margin:0 16px 16px; padding:12px; border:1px dashed #42728b; border-radius:12px; font-size:14px; color:#bed8eb }
         #play-reader button { padding:9px 12px; margin-right:8px; color:#071525; background:#78ffda; border:0; border-radius:8px; cursor:pointer; font-weight:700 }
         #play-reader nav:not(:empty) { margin-top:10px }
+        #play-targets strong { flex-basis:100%; overflow-wrap:anywhere; color:#fff }
         #play-samples summary { cursor:pointer; padding-top:12px; color:#92ffdf }
         #play-samples>div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; padding-top:10px }
         #play-samples figure { margin:0; padding:8px; background:#142434; border-radius:8px }
@@ -2866,9 +2867,9 @@
             <header><h2 id="play-heading">After Hours Arcade</h2><button id="close-play" autofocus>Close</button></header>
             <nav id="play-daily" aria-label="Today’s challenges"></nav>
             <section id="play-reader">
-                <button id="play-pick" type="button">Open playable PNG</button>
-                <input id="play-file" type="file" accept="image/png,.png" hidden>
-                <span id="play-note" role="status">Or drop a race, eclipse or expedition image here. Read locally.</span>
+                <button id="play-pick" type="button">Open playable PNGs</button>
+                <input id="play-file" type="file" accept="image/png,.png" multiple hidden>
+                <span id="play-note" role="status">Or drop up to 12 race, eclipse or expedition images here. Read locally.</span>
                 <nav id="play-targets" aria-label="Play this image"></nav>
                 <details id="play-samples"><summary>Try a starter image</summary><div></div></details>
             </section>
@@ -3492,34 +3493,64 @@
         const playFile=document.getElementById('play-file'),playReader=document.getElementById('play-reader');
         const playTargets=document.getElementById('play-targets'),playNote=document.getElementById('play-note');
         let cardRead=0;
-        async function openArcadeCard(file){
-            if(!file)return;
+        async function openArcadeCards(files){
+            if(!files.length)return;
             const read=++cardRead;
             playTargets.replaceChildren();
-            playNote.textContent='Reading image…';
-            try{
-                const header=await file.slice(0,512*1024+64).arrayBuffer();
+            playNote.textContent='Reading images…';
+            const seen=new Set();
+            let shown=0,invalid=0,hidden=0;
+            for(const file of Array.from(files).slice(0,12)){
                 if(read!==cardRead||!playShelf.open)return;
+                const targets=await readArcadeCard(file);
+                if(read!==cardRead||!playShelf.open)return;
+                if(!targets){invalid++;continue}
+                if(!targets.length){hidden++;continue}
+                const key=targets[0].href;
+                if(seen.has(key))continue;
+                seen.add(key);
+                if(files.length>1){
+                    const title=document.createElement('strong');
+                    title.textContent=file.name;
+                    playTargets.append(title);
+                }
+                shown++;
+                playTargets.append(...targets);
+            }
+            if(files.length===1){
+                playNote.textContent=shown?'Choose where to open this image.':hidden?'This game is hidden. Enable Show Hidden to play.':
+                    'No intact game data. Use the original exported PNG, not a screenshot.';
+            }else{
+                const extra=Math.max(files.length-12,0);
+                playNote.textContent=`${shown} ready · ${files.length-extra-shown-invalid-hidden} duplicate · ${invalid} unreadable · ${hidden} hidden`+
+                    (extra?` · ${extra} over the 12-image limit`:'');
+            }
+        }
+        async function readArcadeCard(file){
+            try{
+                const header=await file.slice(0,41).arrayBuffer();
                 const view=new DataView(header),length=view.getUint32(33)+4;
                 if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
                     view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
-                    view.getUint32(37)!==0x74455874||length+41>header.byteLength)throw Error();
-                const bytes=new Uint8Array(header,37,length);
+                    view.getUint32(37)!==0x74455874||length+41>file.size||length>512*1024+32)throw Error();
+                const chunk=await file.slice(37,41+length).arrayBuffer();
+                const bytes=new Uint8Array(chunk,0,length);
                 let crc=-1;
                 for(const byte of bytes){
                     crc^=byte;
                     for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
                 }
-                if(view.getUint32(length+37)!==((crc^-1)>>>0))throw Error();
+                if(new DataView(chunk).getUint32(length)!==((crc^-1)>>>0))throw Error();
                 const text=new TextDecoder().decode(bytes),split=text.indexOf('\0');
                 const type=text.slice(4,split),json=text.slice(split+1),data=JSON.parse(json);
+                const targets=[];
                 // Only known local gallery routes can receive a card. Never open a URL supplied by the file.
                 function offer(id,suffix,label){
                     const path=playPicks.find(item=>item[0]===id)[3];
                     if(!showHiddenApps&&hiddenTools.includes(path.split('/').pop()))return;
                     const link=arcadeLink(path,suffix);
                     link.textContent=label;
-                    playTargets.append(link);
+                    targets.push(link);
                 }
                 if(type==='SkyRealmsGhost'&&json.length<=256*1024&&
                     ['sky-circuit-v1','sky-layout-v1','cloud-run-v1','cloud-daily-v1'].includes(data.format)){
@@ -3543,15 +3574,13 @@
                     if(Array.isArray(data.photo)&&data.photo.length===8&&data.photo.every(Number.isFinite))params.set('photo',data.photo.join(','));
                     offer('universe','?'+params+data.location,'Return to the surface');
                 }else throw Error();
-                playNote.textContent=playTargets.childElementCount?'Choose where to open this image.':'This game is hidden. Enable Show Hidden to play.';
-            }catch{
-                if(read===cardRead)playNote.textContent='No intact game data. Use the original exported PNG, not a screenshot.';
-            }
+                return targets;
+            }catch{return null}
         }
         document.getElementById('play-pick').onclick=()=>playFile.click();
-        playFile.onchange=()=>{openArcadeCard(playFile.files[0]);playFile.value=''};
+        playFile.onchange=()=>{openArcadeCards([...playFile.files]);playFile.value=''};
         playReader.ondragover=event=>event.preventDefault();
-        playReader.ondrop=event=>{event.preventDefault();openArcadeCard(event.dataTransfer.files[0])};
+        playReader.ondrop=event=>{event.preventDefault();openArcadeCards([...event.dataTransfer.files])};
         const samples=document.getElementById('play-samples');
         samples.ontoggle=()=>{
             if(!samples.open)return;
@@ -3603,7 +3632,7 @@
                         try{
                             const blob=await load();
                             if(read!==cardRead)return;
-                            await openArcadeCard(blob);
+                            await openArcadeCards([blob]);
                             if(playTargets.childElementCount)playTargets.firstElementChild.focus();
                         }catch{
                             if(read===cardRead)playNote.textContent='Save the PNG and open it above.';
@@ -3621,13 +3650,13 @@
                 grid.append(figure);
             }
             if(!grid.childElementCount)grid.textContent='The starter games are hidden.';
-            else if(location.protocol==='file:')playNote.textContent='Choose Open playable PNG and pick a shelf image from assets/arcade in the downloaded folder.';
+            else if(location.protocol==='file:')playNote.textContent='Choose Open playable PNGs and select the five shelf images in assets/arcade together.';
         };
         playShelf.addEventListener('close',()=>{
             cardRead++;
             samples.open=false;
             playTargets.replaceChildren();
-            playNote.textContent='Or drop a race, eclipse or expedition image here. Read locally.';
+            playNote.textContent='Or drop up to 12 race, eclipse or expedition images here. Read locally.';
         });
         function openPlayShelf() {
             const grid = document.getElementById('play-grid');
