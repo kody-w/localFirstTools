@@ -1489,6 +1489,7 @@
                 <canvas id="sprint-trace" width="880" height="380" aria-label="Your path in cyan and the runner in pink"></canvas>
                 <canvas id="sprint-film" width="640" height="440" style="width:100%;transform:scaleY(-1)" aria-label="3D race replay" hidden></canvas>
                 <button type="button" id="sprint-view" aria-pressed="false">Watch in 3D</button>
+                <button type="button" id="sprint-split" aria-pressed="false" hidden>Split cameras</button>
                 <canvas id="sprint-contact" width="880" height="68" aria-label="Chase timeline. Cyan within 3 metres, amber outside. Tap to seek."></canvas>
                 <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
                 <div id="sprint-position" aria-live="off"></div>
@@ -8635,18 +8636,31 @@
             const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshBasicMaterial({map:floorMap}));
             floor.rotation.x=-Math.PI/2;
             stage.add(floor,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
-            function render(centre,angle){
-                const {x,y,z}=centre;
+            function render(centre,angle,subjects=null){
+                const columns=subjects?.length??1;
+                lens.left=-54/columns;
+                lens.right=54/columns;
                 lens.updateProjectionMatrix();
-                lens.position.set(x+180*Math.sin(angle),y+136.8,z+180*Math.cos(angle));
-                lens.lookAt(x,y,z);
                 const previous=renderer.getRenderTarget();
                 try{
-                    renderer.setRenderTarget(target);
-                    renderer.render(stage,lens);
+                    for(let i=0;i<columns;i++){
+                        const left=Math.round(i*width/columns),right=Math.round((i+1)*width/columns);
+                        const point=subjects?subjects[i].position:centre;
+                        if(subjects)subjects.forEach((item,j)=>item.visible=i===j);
+                        lens.position.set(point.x+180*Math.sin(angle),point.y+136.8,point.z+180*Math.cos(angle));
+                        lens.lookAt(point);
+                        target.viewport.set(left,0,right-left,height);
+                        target.scissor.copy(target.viewport);
+                        target.scissorTest=columns>1;
+                        renderer.setRenderTarget(target);
+                        renderer.render(stage,lens);
+                    }
                     renderer.readRenderTargetPixels(target,0,0,width,height,bytes);
                     ctx.putImageData(image,0,0);
-                }finally{renderer.setRenderTarget(previous)}
+                }finally{
+                    if(subjects)subjects.forEach(item=>item.visible=true);
+                    renderer.setRenderTarget(previous);
+                }
             }
             return {stage,lens,floor,floorMap,render};
         }
@@ -9940,9 +9954,18 @@
         let traceLayer=null,priorTrace=null;
         const sprintFilm=document.getElementById('sprint-film');
         const sprintView=document.getElementById('sprint-view');
+        const splitView=document.getElementById('sprint-split');
+        let separateViews=false;
+        splitView.onclick=()=>{
+            separateViews=!separateViews;
+            splitView.setAttribute('aria-pressed',String(separateViews));
+            splitView.textContent=separateViews?'Group camera':'Split cameras';
+            drawSprintTrace();
+        };
         let drawFilm;
         sprintView.onclick=()=>{
             sprintFilm.hidden=!sprintFilm.hidden;
+            splitView.hidden=sprintFilm.hidden;
             document.getElementById('sprint-trace').hidden=!sprintFilm.hidden;
             sprintView.setAttribute('aria-pressed',String(!sprintFilm.hidden));
             sprintView.textContent=sprintFilm.hidden?'Watch in 3D':'Show overhead paths';
@@ -9990,9 +10013,28 @@
                 circle.position.copy(rigs[0].position);
                 circle.position.y=.02;
                 circle.material.color.setHex(gap<=3?0x62fff4:0xffab55);
-                bounds.getCenter(centre);
-                lens.zoom=Math.min(7,74.25/(bounds.min.distanceTo(bounds.max)+7));
-                render(centre,Math.PI/6);
+                if(separateViews){
+                    const active=rigs.filter(rig=>rig.visible);
+                    lens.zoom=10;
+                    render(centre,Math.PI/6,active);
+                    const ctx=sprintFilm.getContext('2d'),width=sprintFilm.width/active.length;
+                    ctx.save();
+                    ctx.translate(0,sprintFilm.height);
+                    ctx.scale(1,-1);
+                    ctx.font='bold 24px monospace';ctx.textAlign='center';
+                    active.forEach((rig,i)=>{
+                        ctx.fillStyle='#06101d';
+                        ctx.fillRect(i*width,0,width,42);
+                        ctx.fillRect(i*width-2,0,4,sprintFilm.height);
+                        ctx.fillStyle=['#ff9afa','#62fff4','#ffcc72'][i];
+                        ctx.fillText(['RUNNER','YOU','PRIOR BEST'][i],(i+.5)*width,29);
+                    });
+                    ctx.restore();
+                }else{
+                    bounds.getCenter(centre);
+                    lens.zoom=Math.min(7,74.25/(bounds.min.distanceTo(bounds.max)+7));
+                    render(centre,Math.PI/6);
+                }
             };
         }
         function buildTraceLayer(canvas){
