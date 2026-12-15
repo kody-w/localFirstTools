@@ -410,6 +410,7 @@
             transition: transform 0.2s, box-shadow 0.2s;
         }
 
+        .game-card:focus { outline: 3px solid #ffda6b; outline-offset: -3px; }
         .game-card:active {
             transform: translateY(-2px);
             box-shadow: 0 5px 8px rgba(0, 0, 0, 0.15);
@@ -1027,6 +1028,7 @@
                 this.BRANCH = 'main';
                 
                 this.gameLibrary = {};
+                this.cartridgeMethods = new WeakMap();
                 this.currentGame = null;
                 this.gameRunning = false;
                 this.gameLoop = null;
@@ -1043,6 +1045,7 @@
                 
                 // Set up other event listeners
                 this.setupEventListeners();
+                this.setupController();
                 
                 // Detect if we're on desktop or mobile to optimize the experience
                 this.isDesktop = window.innerWidth >= 1024;
@@ -1134,11 +1137,15 @@
             
             // Override default initialize methods from games to use universal canvas
             overrideGameCanvasMethods(game) {
+                if (this.cartridgeMethods.has(game)) return game;
                 // Store the original initialize method
                 const originalInitialize = game.initialize;
+                const originalRender = game.render;
+                this.cartridgeMethods.set(game, {initialize: originalInitialize, render: originalRender});
                 
                 // Create a proxy for the initialize method
                 game.initialize = (display) => {
+                    game.render = originalRender;
                     // Create a reference to the universal canvas container for game
                     this.gameDisplay.innerHTML = '';
                     this.createUniversalCanvasContainer();
@@ -1175,7 +1182,6 @@
                             
                             // Create a proxy for the render method if it exists
                             if (game.render) {
-                                const originalRender = game.render;
                                 game.render = function() {
                                     // Call the original render method
                                     originalRender.call(this);
@@ -1858,7 +1864,42 @@ async loadGameFromGitHub(url, fileName) {
     }
 }
 
+            setupController() {
+                const held = new Set();
+                const poll = () => {
+                    let gamepad;
+                    try {
+                        gamepad = Array.from(navigator.getGamepads?.() || []).find(p => p?.mapping === 'standard');
+                    } catch { return; }
+                    const down = i => gamepad?.buttons[i]?.pressed;
+                    const x = gamepad?.axes[0] || 0, y = gamepad?.axes[1] || 0;
+                    const buttons = {up: down(12)||y<-.55, down:down(13)||y>.55,
+                        left:down(14)||x<-.55, right:down(15)||x>.55, a:down(0), b:down(1), start:down(9)};
+                    for (const [button, pressed] of Object.entries(buttons)) {
+                        if (pressed && !held.has(button) && !document.hidden) {
+                            held.add(button);
+                            if (button === 'start') {
+                                this.handleKeyDown({key:'Enter', preventDefault(){}});
+                            } else this.handleButtonPress(button);
+                        } else if ((!pressed || document.hidden) && held.delete(button)) {
+                            if (button === 'start') document.getElementById('btn-start').classList.remove('active');
+                            else this.handleButtonRelease(button);
+                        }
+                    }
+                    requestAnimationFrame(poll);
+                };
+                requestAnimationFrame(poll);
+            }
+
 handleKeyDown(e) {
+    if (e.target?.matches('input, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Enter' && e.target?.matches('button')) return;
+    if (e.key === 'Enter' && e.repeat) return;
+    if (document.getElementById('game-menu').style.display === 'flex' && ['Enter','Escape'].includes(e.key)) {
+        e.preventDefault();
+        this.handleButtonPress(e.key === 'Enter' ? 'a' : 'b');
+        return;
+    }
     // Visual feedback - add active class to button
     const updateButtonVisuals = (buttonId, isActive) => {
         const element = document.getElementById(buttonId);
@@ -1980,6 +2021,19 @@ handleKeyUp(e) {
             }
 
             handleButtonPress(button) {
+                if (document.getElementById('github-browser').style.display === 'flex' ||
+                    document.getElementById('overlay').style.display === 'flex') return;
+                if (document.getElementById('game-menu').style.display === 'flex') {
+                    const cards = [...document.querySelectorAll('#games-grid .game-card')];
+                    const index = Math.max(0, cards.indexOf(document.activeElement));
+                    if (button === 'b') document.getElementById('close-menu').click();
+                    else if (button === 'a') cards[index]?.click();
+                    else if (cards.length) {
+                        const step = button === 'up' || button === 'left' ? -1 : 1;
+                        cards[(index + step + cards.length) % cards.length].focus();
+                    }
+                    return;
+                }
                 if (this.currentGame && this.gameRunning && this.currentGame.handleInput) {
                     this.currentGame.handleInput(button, true);
                 }
@@ -2296,18 +2350,70 @@ handleKeyUp(e) {
 // Override default canvas methods for the pong game too
 this.gameLibrary['simple-pong'] = this.overrideGameCanvasMethods(this.gameLibrary['simple-pong']);
 
-// Load Mini Maze game
-this.loadJsonGameFile('mini-maze.json')
-    .then(game => {
-        if (game) {
-            // Add to library with our universal canvas overrides
-            this.gameLibrary[game.id] = this.overrideGameCanvasMethods(game);
-            console.log('Successfully loaded Mini Maze game');
+// The mobile cartridge only carried metadata. Keep the desktop maze playable offline.
+this.gameLibrary['mini-maze'] = this.overrideGameCanvasMethods({
+    id: 'mini-maze', name: 'Mini Maze', icon: '🧩',
+    description: 'Reach the beacon. A starts a fresh maze.',
+    gameData: {width: 280, height: 248},
+    initialize: function(display) {
+        this.canvas = document.createElement('canvas');
+        this.canvas.width = this.gameData.width;
+        this.canvas.height = this.gameData.height;
+        display.appendChild(this.canvas);
+        this.ctx = this.canvas.getContext('2d');
+        this.restart();
+    },
+    restart: function() {
+        this.player = {x:1, y:1};
+        this.exit = {x:13, y:11};
+        this.gameWon = false;
+        this.moves = 0;
+        this.maze = Array.from({length:13}, () => Array(15).fill(1));
+        const stack = [[1,1]];
+        this.maze[1][1] = 0;
+        while (stack.length) {
+            const [x,y] = stack[stack.length-1];
+            const choices = [[x+2,y],[x-2,y],[x,y+2],[x,y-2]]
+                .filter(([a,b]) => this.maze[b]?.[a] === 1);
+            if (!choices.length) { stack.pop(); continue; }
+            const [a,b] = choices[Math.floor(Math.random()*choices.length)];
+            this.maze[(b+y)/2][(a+x)/2] = this.maze[b][a] = 0;
+            stack.push([a,b]);
         }
-    })
-    .catch(error => {
-        console.error('Error loading Mini Maze game:', error);
-    });
+    },
+    handleInput: function(button, pressed) {
+        if (!pressed) return;
+        if (this.gameWon) {
+            if (button === 'a') this.restart();
+            return;
+        }
+        const delta = {up:[0,-1], down:[0,1], left:[-1,0], right:[1,0]}[button];
+        if (!delta) return;
+        const x = this.player.x + delta[0], y = this.player.y + delta[1];
+        if (this.maze[y]?.[x] !== 0) return;
+        this.player = {x,y};
+        this.moves++;
+        this.gameWon = x === this.exit.x && y === this.exit.y;
+    },
+    render: function() {
+        const ctx = this.ctx;
+        ctx.fillStyle = '#0b1529';
+        ctx.fillRect(0,0,280,248);
+        ctx.fillStyle = '#315375';
+        this.maze.forEach((row,y) => row.forEach((wall,x) => {
+            if (wall) ctx.fillRect(12+x*17,4+y*17,16,16);
+        }));
+        ctx.fillStyle = '#ffcf66';
+        ctx.fillRect(15+this.exit.x*17,7+this.exit.y*17,11,11);
+        ctx.fillStyle = '#70ffec';
+        ctx.beginPath();
+        ctx.arc(20+this.player.x*17,12+this.player.y*17,6,0,Math.PI*2);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 13px monospace';
+        ctx.fillText(this.gameWon ? 'BEACON FOUND · A TO REPLAY' : `MOVES ${this.moves}  /  FIND GOLD`,140,241);
+    }
+});
 
 // Load Breakout game
 this.loadJsonGameFile('breakout-game.json')
@@ -2413,6 +2519,11 @@ for (let i = 0; i < 10; i++) {
                 Object.values(this.gameLibrary).forEach(game => {
                     const gameCard = document.createElement('div');
                     gameCard.className = 'game-card';
+                    gameCard.tabIndex = 0;
+                    gameCard.setAttribute('role', 'button');
+                    gameCard.onkeydown = e => {
+                        if (e.key === ' ') { e.preventDefault(); gameCard.click(); }
+                    };
                     gameCard.dataset.gameId = game.id;
                     
                     gameCard.innerHTML = `
@@ -2428,6 +2539,7 @@ for (let i = 0; i < 10; i++) {
                     
                     gamesGrid.appendChild(gameCard);
                 });
+                gamesGrid.firstElementChild?.focus();
             }
 
             loadGame(gameId) {
@@ -2466,8 +2578,14 @@ for (let i = 0; i < 10; i++) {
                         // Set up game loop with requestAnimationFrame for smoother gameplay
                         const gameLoop = (timestamp) => {
                             if (!this.gameRunning) return;
+                            if (document.hidden || ['game-menu','github-browser','overlay'].some(id =>
+                                document.getElementById(id).style.display === 'flex')) {
+                                lastTime = timestamp;
+                                this.animationFrameId = requestAnimationFrame(gameLoop);
+                                return;
+                            }
                             
-                            const deltaTime = timestamp - lastTime;
+                            const deltaTime = Math.min(100, timestamp - lastTime);
                             
                             if (this.currentGame.update) {
                                 this.currentGame.update(deltaTime);
@@ -2538,6 +2656,7 @@ for (let i = 0; i < 10; i++) {
                 this.loadingScreen.style.display = 'flex';
                 
                 // Create a full copy of the game object including all functionality
+                const methods = this.cartridgeMethods.get(this.currentGame) || this.currentGame;
                 const gameExport = {
                     id: this.currentGame.id,
                     name: this.currentGame.name,
@@ -2546,9 +2665,9 @@ for (let i = 0; i < 10; i++) {
                     gameData: this.currentGame.gameData,
                     
                     // Serialize game logic functions as strings
-                    initializeCode: this.currentGame.initialize.toString(),
+                    initializeCode: methods.initialize.toString(),
                     updateCode: this.currentGame.update ? this.currentGame.update.toString() : null,
-                    renderCode: this.currentGame.render ? this.currentGame.render.toString() : null,
+                    renderCode: methods.render ? methods.render.toString() : null,
                     handleInputCode: this.currentGame.handleInput ? this.currentGame.handleInput.toString() : null,
                     cleanupCode: this.currentGame.cleanup ? this.currentGame.cleanup.toString() : null,
                     
