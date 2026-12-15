@@ -380,16 +380,24 @@
             background: rgba(255,255,255,0.2);
             transform: scale(1.1);
         }
-        #pause-sky,#sky-break button {
+        #pause-sky,#sky-break button,#flight-planner button {
             background:#0b2038; color:white; border:1px solid #86e3eb;
             border-radius:12px; padding:10px 16px; cursor:pointer; font:600 15px system-ui
         }
         #pause-sky { position:absolute; top:14px; left:clamp(200px,23vw,250px) }
-        #sky-break {
+        #sky-break,#flight-planner {
             margin:auto; width:min(360px,94vw); background:#0b1426; color:white;
             padding:24px; text-align:center; border-radius:18px; border:1px solid #86e3eb
         }
-        #sky-break::backdrop { background:#020717b8 }
+        #sky-break::backdrop,#flight-planner::backdrop { background:#020717b8 }
+        #flight-planner { width:min(480px,96vw); padding:16px }
+        #flight-planner p { margin:10px 0; color:#a4fff3; line-height:1.45 }
+        #flight-planner button { margin:3px; padding:10px }
+        #flight-planner button:disabled { opacity:.45 }
+        #flight-board { position:relative; width:100%; aspect-ratio:1; background:radial-gradient(#264870,#071325); border-radius:14px }
+        #flight-board canvas { position:absolute; inset:0; width:100%; height:100% }
+        #flight-board button { position:absolute; transform:translate(-50%,-50%); margin:0; border-radius:50%; width:46px; height:46px; padding:0 }
+        #flight-board button[aria-pressed=true],#fly-plan:not(:disabled) { background:#a4fff3; color:#0b1426 }
         #hud.time-trial :is(#inventory,#ammoDisplay,#healthBar,#shieldBar,#playerCount,#killCount) { display:none }
         #sky-progress { margin:14px 0; color:#a4fff3; white-space:pre-line }
         #twin-times:not([hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
@@ -461,6 +469,7 @@
             <button class="menuButton" id="trial" onclick="startGame('trial')">Sky Circuit · Time trial</button>
             <button class="menuButton" id="island-flight" onclick="startGame('flight')">Cloud Run · Fly 5 islands</button>
             <button class="menuButton" id="daily-flight" onclick="startGame('daily')">Daily Cloud Run · UTC</button>
+            <button class="menuButton" id="plan-flight">Plan an island route</button>
             <button id="open-ghost" class="menuButton">Race ghost JSON</button>
             <input id="ghost-file" type="file" accept=".json,application/json" hidden>
             <p id="ghost-note" role="status"></p>
@@ -468,6 +477,17 @@
             <p id="controlHint" aria-live="polite">WASD move · Space jump · B emotes<br>Or connect a controller and press A</p>
         </div>
 
+        <dialog id="flight-planner" aria-labelledby="plan-title">
+            <h2 id="plan-title">Plan a Cloud Run</h2>
+            <p>Pick five islands in order. Tap a stop again to remove it. Return to Skyport is automatic.</p>
+            <div id="flight-board"><canvas width="600" height="600" aria-hidden="true"></canvas></div>
+            <p id="plan-summary" role="status"></p>
+            <button id="plan-clear">Clear</button>
+            <button id="plan-today">Today</button>
+            <button id="copy-plan">Copy link</button>
+            <button id="fly-plan">Fly route</button>
+            <button id="close-plan">Back</button>
+        </dialog>
         <div id="hangar" hidden>
             <button aria-label="Previous suit" onclick="changeSuit(-1)">‹</button>
             <strong id="livery" aria-live="polite"></strong>
@@ -667,6 +687,16 @@
                 return;
             }
             if (gameState === 'menu') {
+                if(planner.open){
+                    const buttons=[...planner.querySelectorAll('button:enabled')];
+                    const index=buttons.indexOf(document.activeElement);
+                    if(pressed[1])planner.close();
+                    else if(pressed[0])buttons[index]?.click();
+                    else if(pressed[12]||pressed[13]||pressed[14]||pressed[15]){
+                        buttons[(index+(pressed[12]||pressed[14]?-1:1)+buttons.length)%buttons.length].focus();
+                    }
+                    return;
+                }
                 if (!hangar.hidden) {
                     if (pressed[14] || pressed[15]) changeSuit(pressed[14] ? -1 : 1);
                     if (pressed[0] || pressed[1]) closeHangar(!pressed[1]);
@@ -680,7 +710,7 @@
                 }
                 if (pressed[0]) {
                     if (options[index].id === 'customize') showCustomization();
-                    else if(options[index].id==='open-ghost')options[index].click();
+                    else if(['open-ghost','plan-flight'].includes(options[index].id))options[index].click();
                     else startGame(['solo','duo','squad','trial','flight','daily'][index], true);
                 }
                 return;
@@ -786,6 +816,13 @@
                     startGame('trial',true);
                 } else if (location.hash.startsWith('#course=')) {
                     document.getElementById('controlHint').textContent='Invalid Apex course. Choose a standard game instead.';
+                } else if(location.hash.startsWith('#flight=')){
+                    const code=location.hash.slice(8);
+                    if(/^[1-5]{5}$/.test(code)&&new Set(code).size===5){
+                        plan=[...code].map(n=>sites[Number(n)-1]);
+                        try { history.replaceState(null,'',location.pathname+location.search); } catch {}
+                        openPlanner();
+                    }else document.getElementById('controlHint').textContent='Invalid flight link. Plan a new island route.';
                 } else if (location.hash==='#cloud-run'||location.hash==='#daily-flight') {
                     const daily=location.hash==='#daily-flight';
                     try { history.replaceState(null,'',location.pathname+location.search); } catch {}
@@ -1881,7 +1918,7 @@
             if(!file)return;
             const read=++lapRead;
             const saved=await readGhost(file,true);
-            if(read!==lapRead||gameState!=='menu'||!hangar.hidden)return;
+            if(read!==lapRead||gameState!=='menu'||!hangar.hidden||planner.open)return;
             if(!saved){
                 document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB or Twin Circuit series under 768 KB.';
                 return;
@@ -2417,6 +2454,81 @@
         }
         const flightKey='sky-realms:cloud-run:v1';
         const dailyFlightKey='sky-realms:cloud-daily:v1';
+        const planner=document.getElementById('flight-planner');
+        const board=document.getElementById('flight-board');
+        const flyPlan=document.getElementById('fly-plan'),copyPlan=document.getElementById('copy-plan');
+        let plan=[],plannedDay=null;
+        const islandCode=path=>path.slice(0,5).map(site=>sites.indexOf(site)+1).join('');
+        function drawPlan(){
+            const c=board.querySelector('canvas').getContext('2d');
+            c.clearRect(0,0,600,600);
+            c.lineWidth=2;c.strokeStyle='#7897b155';
+            for(const radius of [80,160,240]){
+                c.beginPath();c.arc(300,300,radius,0,Math.PI*2);c.stroke();
+            }
+            const ready=plan.length===5;
+            flyPlan.disabled=copyPlan.disabled=!ready;
+            copyPlan.textContent=location.protocol==='file:'?'Copy local link':'Copy link';
+            const stops=ready?[...plan,standardFlight[5]]:plan;
+            c.beginPath();c.moveTo(300,300);
+            for(const [x,,z] of stops)c.lineTo(300+x,300+z);
+            c.strokeStyle='#7efaff';c.lineWidth=5;c.stroke();
+            c.fillStyle='#ffdb87';c.beginPath();c.arc(300,300,12,0,Math.PI*2);c.fill();
+            c.font='bold 22px monospace';c.textAlign='center';c.fillText('SKYPORT',300,340);
+            [...board.querySelectorAll('button')].forEach((button,i)=>{
+                const index=plan.indexOf(sites[i]);
+                button.textContent=index<0?String.fromCharCode(65+i):String(index+1);
+                button.setAttribute('aria-pressed',String(index>=0));
+                button.setAttribute('aria-label',`Island ${String.fromCharCode(65+i)}${index<0?'':`, stop ${index+1}`}`);
+            });
+            const summary=document.getElementById('plan-summary');
+            if(!ready){
+                summary.textContent=`${plan.length}/5 stops · ${5-plan.length} left`;
+                return;
+            }
+            // Every nonstandard permutation has exactly one date in the last 119 UTC days.
+            plannedDay=null;
+            const code=islandCode(plan);
+            if(code!==islandCode(standardFlight)){
+                const today=Date.parse(utcDay());
+                for(let i=0;i<119;i++){
+                    const day=new Date(today-i*86400000).toISOString().slice(0,10);
+                    if(islandCode(dailyFlight(day))===code){plannedDay=day;break}
+                }
+            }
+            const cruise=buildFlightPacer('Cruise',0,stops).time,fast=buildFlightPacer('Boost',4,stops).time;
+            summary.textContent=`${plannedDay?`Daily · ${plannedDay}`:'Standard'} · ${Math.round(cruise*42)}m · ${cruise.toFixed(2)}s cruise / ${fast.toFixed(2)}s boosted`;
+        }
+        for(const site of sites){
+            const button=document.createElement('button');
+            button.style.left=`${50+site[0]/6}%`;
+            button.style.top=`${50+site[2]/6}%`;
+            button.onclick=()=>{
+                if(plan.includes(site))plan=plan.filter(item=>item!==site);
+                else plan.push(site);
+                drawPlan();
+            };
+            board.append(button);
+        }
+        function openPlanner(){
+            drawPlan();
+            planner.showModal();
+            if(!flyPlan.disabled)flyPlan.focus();
+        }
+        document.getElementById('plan-flight').onclick=openPlanner;
+        document.getElementById('plan-clear').onclick=()=>{plan=[];drawPlan()};
+        document.getElementById('plan-today').onclick=()=>{plan=dailyFlight(utcDay()).slice(0,5);drawPlan()};
+        document.getElementById('close-plan').onclick=()=>planner.close();
+        copyPlan.onclick=async()=>{
+            const url=new URL(location.href);
+            url.hash='flight='+islandCode(plan);
+            try{await navigator.clipboard.writeText(url.href);copyPlan.textContent='Copied'}
+            catch{prompt('Copy flight link',url.href)}
+        };
+        flyPlan.onclick=()=>{
+            planner.close();
+            startGame(plannedDay?'daily':'flight',true,plannedDay);
+        };
         let bestFlight=null,flightSplits=[];
         let flightGhost=null,flightTrack=[],trackInterval=.05;
         function validFlightPoints(points){
@@ -2955,10 +3067,10 @@
         skyBreak.oncancel = e=>{ e.preventDefault(); resumeSky(); };
         document.addEventListener('visibilitychange',()=>{ if (document.hidden) {stopReview();pauseSky()} });
 
-        function startGame(mode, controller = false) {
+        function startGame(mode, controller = false,day=null) {
             if (gameState !== 'menu') return;
             islandFlight=mode==='flight'||mode==='daily';
-            flightDay=mode==='daily'?(rival?.day||utcDay()):null;
+            flightDay=mode==='daily'?(rival?.day||day||utcDay()):null;
             flightPath=flightDay?dailyFlight(flightDay):standardFlight;
             if(islandFlight)loadFlightRecord();
             timeTrial=mode==='trial'||islandFlight;
