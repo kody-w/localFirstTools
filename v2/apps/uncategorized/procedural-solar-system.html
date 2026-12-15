@@ -987,6 +987,8 @@
         <h2 id="atlas-title"></h2>
         <button id="horizon-toggle" class="secondary" aria-pressed="false">Preview horizon</button>
         <button id="horizon-record" class="secondary" hidden aria-pressed="false">Record 12s forecast</button>
+        <button id="eclipse-play" class="secondary" hidden>Replay eclipse · 8s</button>
+        <button id="eclipse-record" class="secondary" hidden>Record eclipse · 8s</button>
         <div id="horizon-status" role="status"></div>
         <canvas id="horizon" width="1024" height="512" hidden aria-label="Illustrated horizon at the selected site"></canvas>
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
@@ -1517,7 +1519,7 @@
             ['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
         let recording=null;
         function setHorizon(show) {
-            if(!show && recording)stopForecast();
+            if(!show && (recording||eclipseWindow))stopForecast();
             recordButton.hidden=!show || !videoType;
             if(!show)recordStatus.textContent='';
             horizon.hidden = !show;
@@ -1600,18 +1602,27 @@
         const forecastNow = document.getElementById('forecast-now');
         const forecastEvent = document.getElementById('forecast-event');
         const forecastPlay=document.getElementById('forecast-play');
+        const eclipsePlay=document.getElementById('eclipse-play');
+        const eclipseRecord=document.getElementById('eclipse-record');
+        let eclipseWindow=null;
         let playingForecast=false,forecastStart=0,nextForecastFrame=0;
         function stopForecast(){
             playingForecast=false;
             if(recording?.state==='recording')recording.stop();
+            if(eclipseWindow){
+                eclipseWindow=null;
+                eclipsePlay.textContent='Replay eclipse · 8s';
+                updateSun();
+            }
             forecastPlay.textContent=forecast.valueAsNumber===Number(forecast.max)?'Replay forecast':'Play forecast';
         }
-        recordButton.onclick=()=>{
+        recordButton.onclick=()=>recordHorizon();
+        function recordHorizon(windowRange=null){
             if(recording)return stopForecast();
             if(horizon.hidden || !videoType)return;
             const chunks=[];
             const ext=videoType.startsWith('video/mp4')?'mp4':'webm';
-            const name=`horizon-${currentSeed??'local'}-${focusedAddress()}-${atlasX}-${atlasY}.${ext}`;
+            const name=`${windowRange?'eclipse':'horizon'}-${currentSeed??'local'}-${focusedAddress()}-${atlasX}-${atlasY}.${ext}`;
             let stream,timer,failed=false;
             function release(){
                 clearTimeout(timer);
@@ -1638,39 +1649,65 @@
                     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
                     recordStatus.textContent=`Clip ready · ${ext.toUpperCase()}`;
                 };
-                setForecast(0);
+                setForecast(windowRange?.start??0);
                 recorder.start();
                 recording=recorder;
-                forecastPlay.click();
+                startForecast(windowRange);
                 recordButton.textContent='Stop & save';
                 recordButton.setAttribute('aria-pressed','true');
                 recordStatus.textContent='Recording the horizon only · pausing saves the clip.';
-                timer=setTimeout(stopForecast,13000);
+                timer=setTimeout(stopForecast,windowRange?9000:13000);
             } catch {
                 release();
                 recordStatus.textContent='Video recording unavailable. You can still play the forecast.';
             }
-        };
+        }
+        function replayEclipse(save){
+            if(playingForecast || recording)return stopForecast();
+            const step=Number(forecast.step);
+            let first=Math.round(forecast.valueAsNumber/step),last=first;
+            if(!eclipses[first])return;
+            while(eclipses[first-1])first--;
+            while(eclipses[last+1])last++;
+            const pad=Math.max(2,Math.ceil((last-first+1)*.25));
+            const range={start:Math.max(0,first-pad)*step,end:Math.min(eclipses.length-1,last+pad)*step,selected:forecast.valueAsNumber};
+            setHorizon(true);
+            if(save)recordHorizon(range);
+            else startForecast(range);
+        }
+        eclipsePlay.onclick=()=>replayEclipse(false);
+        eclipseRecord.onclick=()=>replayEclipse(true);
         forecastPlay.onclick=()=>{
             if(playingForecast)return stopForecast();
             if(forecast.valueAsNumber===Number(forecast.max))setForecast(0);
-            forecastStart=performance.now()-forecast.valueAsNumber*500;
+            startForecast();
+        };
+        function startForecast(range=null){
+            eclipseWindow=range;
+            if(range)eclipsePlay.textContent=recording?'Stop & save eclipse':'Stop eclipse';
+            forecastStart=performance.now()-(range?0:forecast.valueAsNumber*500);
             nextForecastFrame=forecastStart;
             playingForecast=true;
             forecastPlay.textContent='Pause forecast';
-        };
+        }
         function playForecastFrame(now){
             if(!playingForecast || now<nextForecastFrame)return;
-            const end=Number(forecast.max);
-            const time=Math.min(end,Math.max(0,(now-forecastStart)/500));
+            const end=eclipseWindow?.end??Number(forecast.max);
+            const start=eclipseWindow?.start??0;
+            const time=Math.min(end,start+(now-forecastStart)*(eclipseWindow?(end-start)/8000:1/500));
             setForecast(time,true);
             nextForecastFrame=now+1000/24;
-            if(time>=end)stopForecast();
+            if(time>=end){
+                const selected=eclipseWindow?.selected;
+                stopForecast();
+                if(selected!==undefined)setForecast(selected);
+            }
         }
         atlasDialog.addEventListener('close',stopForecast);
         document.addEventListener('visibilitychange',()=>{if(document.hidden)stopForecast()});
         function setForecast(seconds,playing=false) {
             forecastEvent.textContent = '';
+            const precise=seconds;
             forecast.value = seconds;
             seconds=forecast.valueAsNumber;
             if(!playing)stopForecast();
@@ -1678,7 +1715,7 @@
             document.getElementById('forecast-time').textContent = seconds ? `+${seconds.toFixed(2)} million years` : 'Now';
             forecastApply.hidden = forecastNow.hidden = !seconds;
             atlasOrbit.disabled = isTransitioning || !!seconds;
-            updateSun();
+            updateSun(playing && eclipseWindow?precise:seconds);
         }
         forecast.oninput = ()=>setForecast(forecast.valueAsNumber);
         function findHorizon(rising) {
@@ -1749,9 +1786,11 @@
             siteStar.addScaledVector(normal,-radius);
             siteParent.addScaledVector(normal,-radius);
             const sd=siteStar.length(),pd=siteParent.length();
-            if(pd>=sd || siteStar.dot(normal)<=0 || siteParent.dot(normal)<=0)return null;
+            if(pd>=sd)return null;
             const sun=Math.asin(Math.min(1,star.geometry.parameters.radius/sd));
             const planet=Math.asin(Math.min(1,focusedObject.parent.geometry.parameters.radius/pd));
+            // A large parent can still cover the star after its centre has set.
+            if(siteStar.dot(normal)<=-sd*Math.sin(sun) || siteParent.dot(normal)<=-pd*Math.sin(planet))return null;
             const gap=siteStar.angleTo(siteParent);
             if(!sun || !planet || gap>=planet+sun*(includeApproach?4:1))return null;
             const type=gap>=sun+planet?null:planet>=gap+sun?'Total':sun>=gap+planet?'Annular':'Partial';
@@ -1768,10 +1807,12 @@
             };
             return THREE.MathUtils.clamp((segment(sun,planet)+segment(planet,sun))/(Math.PI*sun*sun),0,1);
         }
-        function showEclipse(normal){
+        function showEclipse(normal,offset){
             const moon=focusedObject.userData.type==='moon';
             eclipseButton.hidden=!moon;
-            const event=moon&&eclipseAt(forecast.valueAsNumber*60,normal,true);
+            const event=moon&&eclipseAt(offset*60,normal,true);
+            eclipsePlay.hidden=!eclipseWindow&&(!event?.type||playingForecast);
+            eclipseRecord.hidden=!videoType||!event?.type||playingForecast;
             eclipseDisc.hidden=!event?.type;
             eclipseLabel.textContent='';
             if(!event)return;
@@ -1931,8 +1972,8 @@
         function selectedNormal() {
             return surfaceNormal((atlasX+.5)/atlasMap.width,(atlasY+.5)/atlasMap.height);
         }
-        function updateSun() {
-            if (forecast.valueAsNumber) forecastSun(forecast.valueAsNumber*60);
+        function updateSun(offset=forecast.valueAsNumber) {
+            if (offset) forecastSun(offset*60);
             else {
                 star.getWorldPosition(localSun);
                 focusedObject.updateWorldMatrix(true,false);
@@ -1941,7 +1982,7 @@
             const normal=selectedNormal();
             const angle = Math.asin(THREE.MathUtils.clamp(normal.dot(localSun),-1,1))*180/Math.PI;
             drawDayChart(normal);
-            const eclipse=showEclipse(normal);
+            const eclipse=showEclipse(normal,offset);
             const azimuth=bearing(localSun);
             const degrees=(azimuth*180/Math.PI+360)%360;
             const heading=['N','NE','E','SE','S','SW','W','NW'][Math.round(degrees/45)%8];
