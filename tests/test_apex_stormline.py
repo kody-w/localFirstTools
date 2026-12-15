@@ -46,6 +46,11 @@ require('node:vm').runInThisContext(
   assert(saveCheckpoint());
   setup.items.length=0;
   assert.equal(checkpoint().deck.items[0].x,4);
+  guestRoute=replay;
+  state.wave=9;
+  saveCheckpoint();
+  assert.equal(checkpoint().wave,4);
+  guestRoute=null;
   assert.deepEqual(checkpoint().upgrades,['Speed Boost']);
   data.set(saveSlot(),JSON.stringify({wave:2,deck:{map:true,vote:false,items:[{x:99,z:0,type:'wall'}]}}));
   assert.equal(checkpoint(),null);
