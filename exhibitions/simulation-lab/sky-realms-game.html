@@ -1003,7 +1003,7 @@
             gate.position.set(x, 4.25, z);
             gate.rotation.y = started === null ? 0 : Math.atan2(x-px, z-pz);
             gate.material.color.setHex(target ? 0x69ffdf : 0xffc15e);
-            previewGate.visible=timeTrial&&!islandFlight&&!finish&&(target!==0||started===null);
+            previewGate.visible=timeTrial&&!islandFlight&&!drill&&!finish&&(target!==0||started===null);
             if(previewGate.visible){
                 const [nx,nz]=route[(target+1)%route.length];
                 previewGate.position.set(nx,4.25,nz);
@@ -1014,7 +1014,8 @@
         }
 
         const previousPilot = new THREE.Vector3();
-        let pilotStep = 0;
+        const lapStarts=[];
+        let pilotStep = 0, pilotInitialVy = 0;
         function gateEntry(radius=2.1,ceiling=6.4){
             const dx=player.position.x-previousPilot.x,dz=player.position.z-previousPilot.z;
             const x=previousPilot.x-gate.position.x,z=previousPilot.z-gate.position.z;
@@ -1037,10 +1038,23 @@
 
         function updateCircuit(now) {
             const {x,z} = player.position;
-            const entry=finish ? null : gateEntry(guestCircuit?1.1:2.1);
+            if(drill&&started===null&&pilotStep>0)started=now-pilotStep*1000;
+            const entry=finish||drill&&started===null ? null : gateEntry(guestCircuit?1.1:2.1);
             if (entry!==null) {
                 const crossed=now-(1-entry)*pilotStep*1000;
+                if(drill){
+                    const seconds=(crossed-started)/1000;
+                    finish='Practice complete';
+                    pauseSky();
+                    document.getElementById('pause-title').textContent=finish;
+                    document.getElementById('sky-progress').textContent=`${target?'Gate '+target:'Finish'} · ${seconds.toFixed(2)}s · ${paceDelta(seconds-drill.goal)} vs your lap`;
+                    document.getElementById('resume-sky').hidden=true;
+                    document.getElementById('restart-lap').focus();
+                    return;
+                }
                 const point=previousPilot.clone().lerp(player.position,entry);
+                if(started===null)lapStarts.length=0;
+                if(timeTrial)lapStarts.push({start:point,yaw:player.rotation.y,vy:point.y>3?pilotInitialVy-30*entry*pilotStep:0});
                 if (started === null) {
                     started = crossed;
                     lap = {splits:[],points:[[0,point.x,point.z,point.y]]};
@@ -1083,7 +1097,7 @@
                 const completed=finish?route.length:started===null?0:(target||route.length)-1;
                 groundFrame(Math.floor(24*completed/route.length),started===null?0:elapsed);
             }
-            if (started !== null && elapsed-lap.points.at(-1)[0]>=lapInterval) {
+            if (!drill&&started !== null && elapsed-lap.points.at(-1)[0]>=lapInterval) {
                 if(lap.points.length>=1800){
                     lap.points=lap.points.filter((_,i)=>i%2===0);
                     lapInterval*=2;
@@ -1097,6 +1111,7 @@
             const bearing = guideToGate(x,z);
             split.textContent = started === null ? `${guestCircuit?'Apex Circuit':'Sky Circuit'} · ${bearing}${distance}m\n${finish || record}` :
                 `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${bearing}${distance}m\n${elapsed.toFixed(2)}s${comparison}`;
+            if(drill)split.textContent=`Practice · ${bearing}${distance}m · ${started===null?'Move to start':elapsed.toFixed(2)+'s'}\nBeat ${drill.goal.toFixed(2)}s · Pink: your lap`;
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
@@ -2108,7 +2123,7 @@
             const scrub=document.getElementById('flight-scrub');
             const speed=document.getElementById('review-speed');
             const leg=document.getElementById('review-leg');
-            document.getElementById('practice-flight').hidden=!islandFlight;
+            document.getElementById('practice-flight').hidden=false;
             leg.replaceChildren(...Array.from(lapSectors.querySelectorAll('tbody th'),heading=>new Option('To '+heading.textContent)));
             const c=document.getElementById('flight-map').getContext('2d');
             const view=document.getElementById('review-view'),film=document.getElementById('flight-film');
@@ -2429,13 +2444,16 @@
         let flightStarts=[],drill=null;
         document.getElementById('practice-flight').onclick=()=>{
             const index=document.getElementById('review-leg').selectedIndex;
-            const from=flightSplits[index-1]||0,to=flightSplits[index];
+            const starts=islandFlight?flightStarts:lapStarts;
+            const track=islandFlight?flightTrack:lap.points;
+            const times=islandFlight?flightSplits:[...lap.splits,track.at(-1)[0]];
+            const from=times[index-1]||0,to=times[index];
             // Long recordings can lose the original crossing samples during decimation.
             const frame=(time,{start:p})=>[time,p.x,p.z,p.y];
-            const points=[frame(0,flightStarts[index])];
-            for(const [t,x,z,y] of flightTrack)if(t>from&&t<to)points.push([t-from,x,z,y]);
-            points.push(frame(to-from,flightStarts[index+1]));
-            drill={index,...flightStarts[index],goal:to-from,points};
+            const points=[frame(0,starts[index])];
+            for(const [t,x,z,y] of track)if(t>from&&t<to)points.push([t-from,x,z,y]);
+            points.push(frame(to-from,starts[index+1]));
+            drill={index,...starts[index],goal:to-from,points};
             restartLap();
         };
         document.getElementById('full-flight').onclick=()=>{drill=null;restartLap()};
@@ -2678,8 +2696,19 @@
             player.onGround=true;
             player.rotation.y=0;
             pitch=.38;
+            document.getElementById('full-flight').hidden=!drill;
+            document.getElementById('full-flight').textContent='Restart full lap';
+            document.getElementById('restart-lap').textContent=drill?'Retry leg':'Restart lap';
+            if(drill){
+                target=(drill.index+1)%route.length;
+                player.position.copy(drill.start);
+                player.velocity.y=drill.vy;
+                player.onGround=player.position.y<=3&&drill.vy===0;
+                player.rotation.y=drill.yaw;
+            }
             if(pacePilot)pacePilot.visible=false;
-            placeGate();
+            if(drill)renderGate(target,0,false);
+            else placeGate();
         }
         function restartLap(){
             if(!timeTrial || gameState!=='paused')return;
@@ -2713,7 +2742,7 @@
         }
         function resumeSky() {
             if (gameState !== 'paused' || document.hidden) return;
-            if(islandFlight && flightIndex===flightPath.length)return restartLap();
+            if(islandFlight ? flightIndex===flightPath.length : drill&&finish)return restartLap();
             lapRead++;
             stopReview();
             pendingRival=null;
@@ -2863,6 +2892,9 @@
             if (keys['d']) moveVector.x += 1;
             
             moveVector.clampLength(0, 1);
+            if(drill&&started===null&&!moveVector.lengthSq()&&!keys[' ']&&!pad?.jump&&!jumpTap){
+                pilotStep=deltaTime=0;
+            }
             moveVector.applyQuaternion(player.quaternion);
             moveVector.multiplyScalar(speed * deltaTime);
             
@@ -2876,6 +2908,7 @@
             
             jumpTap = false;
             // Gravity
+            pilotInitialVy=player.velocity.y;
             player.position.y += (player.velocity.y - 15 * deltaTime) * deltaTime;
             player.velocity.y -= 30 * deltaTime;
             
