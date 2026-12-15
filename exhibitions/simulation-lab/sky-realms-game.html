@@ -609,11 +609,13 @@
             }
         }
 
+        let padBoost=false;
         function readController(dt) {
             let pad;
             try { pad = Array.from(navigator.getGamepads?.() || []).find(p => p?.mapping === 'standard'); }
             catch { return; }
             if (padIndex !== (pad?.index ?? null)) {
+                padBoost=false;
                 padIndex = pad?.index ?? null;
                 previousButtons = [];
                 const hint = pad ? 'A jump · Y emotes · LB/RB slots · LT/RT action' : 'WASD move · Space jump · B emotes';
@@ -624,6 +626,7 @@
             const buttons = pad.buttons.map(b => b.pressed);
             const pressed = buttons.map((down,i) => down && !previousButtons[i]);
             previousButtons = buttons;
+            if(!buttons[0])padBoost=false;
             if (document.activeElement === chatInput || document.hidden) return;
             if (gameState === 'paused') {
                 if (timeTrial && pressed[2]) restartLap();
@@ -676,7 +679,8 @@
                 useSlot();
                 nextAction = performance.now() + 200;
             }
-            return { x: axis(0), z: axis(1), jump: pressed[0] };
+            if(islandFlight&&pressed[0])padBoost=true;
+            return { x: axis(0), z: axis(1), jump: pressed[0], boost:padBoost };
         }
 
         // Initialize Three.js
@@ -736,8 +740,8 @@
                 if (!e.repeat && e.key.toLowerCase() === 'b') toggleEmotes();
                 keys[e.key.toLowerCase()] = true;
             });
-            window.addEventListener('blur', () => { keys = {}; });
-            chatInput.addEventListener('focus', () => { keys = {}; });
+            window.addEventListener('blur', clearBoostInputs);
+            chatInput.addEventListener('focus', clearBoostInputs);
             document.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
             document.addEventListener('mousemove', onMouseMove);
             document.addEventListener('click', onClick);
@@ -1469,8 +1473,27 @@
             return axis;
         }
         const movePad = thumbControl('move-pad'), lookPad = thumbControl('look-pad');
-        let jumpTap = false;
-        document.getElementById('jump-pad').onclick = ()=>{jumpTap=true};
+        let jumpTap=false,boostPointer=null;
+        const jumpButton=document.getElementById('jump-pad');
+        function clearBoostInputs(){
+            keys={};
+            jumpTap=padBoost=false;
+            boostPointer=null;
+        }
+        jumpButton.onpointerdown=e=>{
+            if(!islandFlight||gameState!=='playing'||boostPointer!==null)return;
+            jumpButton.setPointerCapture(e.pointerId);
+            boostPointer=e.pointerId;
+            jumpTap=true;
+        };
+        jumpButton.onpointerup=jumpButton.onpointercancel=jumpButton.onlostpointercapture=e=>{
+            if(boostPointer!==e.pointerId)return;
+            boostPointer=null;
+            if(e.type!=='pointerup')jumpTap=false;
+        };
+        jumpButton.onclick=e=>{
+            if(gameState==='playing'&&(!islandFlight||e.detail===0))jumpTap=true;
+        };
         document.getElementById('chat-toggle').onclick = event=>{
             const open = document.getElementById('chatContainer').classList.toggle('open');
             event.currentTarget.setAttribute('aria-expanded',String(open));
@@ -1908,7 +1931,8 @@
             if(flightTime || input.lengthSq()>0)flightTime+=dt;
             if(drill&&!flightTime)dt=0;
             const initialBoost=boostLeft,initialWait=boostWait;
-            const ignite=dt>0&&((keys[' ']&&boostWait<dt-1e-9)||((pad?.jump||jumpTap)&&!boostWait));
+            const held=keys[' ']||pad?.boost||boostPointer!==null;
+            const ignite=dt>0&&((held&&boostWait<dt-1e-9)||((pad?.jump||jumpTap)&&!boostWait));
             const delay=ignite?boostWait:0;
             jumpTap=false;
             const boosted=ignite?Math.min(dt-delay,.9):Math.min(dt,boostLeft);
@@ -1939,7 +1963,7 @@
             flightFrame(flightIndex,flightTime);
             const arrow=guideToGate(p.x,p.z);
             split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow}${Math.round(distance)}m\n`+
-                (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts\nF / X face ring · Arrows look');
+                (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Hold Space / A to boost\nF / X face ring · Arrows look');
             const reference=rival?.splits || bestFlight;
             updatePace(flightTime);
             if(drill){
@@ -2064,8 +2088,7 @@
             pauseAt = performance.now();
             restoreMouse = isPointerLocked;
             if (restoreMouse) document.exitPointerLock();
-            keys = {};
-            jumpTap = false;
+            clearBoostInputs();
             movePad.release();
             lookPad.release();
             chatInput.blur();
