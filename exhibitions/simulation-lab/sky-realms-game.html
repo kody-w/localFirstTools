@@ -775,7 +775,7 @@
             if (!pacePilot) {
                 pacePilot = flightSuit(0xff76e2,0xffd3fa);
                 if(islandFlight)flightPose(pacePilot);
-                const glow = new THREE.MeshBasicMaterial({color:0xff90ea,transparent:true,depthWrite:false});
+                const glow = new THREE.MeshBasicMaterial({color:0xff90ea,transparent:true,depthWrite:false,side:THREE.DoubleSide});
                 for (const part of pacePilot.children) {
                     part.material = glow;
                     part.castShadow = false;
@@ -791,7 +791,8 @@
             pacePilot.visible = true;
             pacePilot.position.set(px,py,pz);
             if (bx!==x || bz!==z) pacePilot.rotation.y = Math.atan2(x-bx,z-bz);
-            if(!islandFlight)stride(pacePilot,distance,py>3.05);
+            if(islandFlight)sweepWings(pacePilot,end>t && Math.hypot(bx-x,bz-z)/(end-t)>45);
+            else stride(pacePilot,distance,py>3.05);
             pacePilot.children[0].material.opacity = Math.min(.58,player.position.distanceTo(pacePilot.position)*.22);
         }
 
@@ -1136,7 +1137,7 @@
         function setLabPilot(model) {
             draftPilot = model;
             liveries.length = labIndex;
-            if (model) liveries.push(['Lab explorer']);
+            if (model) liveries.push(['Lab explorer',model.parts[1].children[0].material.color,model.parts[0].material.color]);
         }
         try {
             savedPilot = readPilot(JSON.parse(localStorage.getItem(suitKey+':model')));
@@ -1499,9 +1500,50 @@
                 validLap({time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points}) &&
                 points.every(p=>p.length===4) && points.at(-1)[0]===bestFlight.at(-1))flightGhost=points;
         } catch {}
+        function gliderWing(){
+            const [,accent,shell]=liveries[worn];
+            const ink=0x142238,light=0x72faff;
+            const vertices=[],colors=[];
+            function panel(a,b,c,d,tint){
+                vertices.push(...a,...b,...c,...a,...c,...d);
+                const color=new THREE.Color(tint);
+                for(let i=0;i<6;i++)colors.push(color.r,color.g,color.b);
+            }
+            // Span, lift, leading edge and chord at each rib, from backpack to winglet.
+            const ribs=[[0,0,-.26,1.14],[.54,.06,-.18,1.2],[.61,.07,-.14,1.17],
+                [1.42,.12,.28,.94],[1.51,.13,.33,.9],[2.22,.23,.86,.5],
+                [2.35,.26,.95,.46],[2.55,.78,1.32,.2],[2.57,.83,1.36,.18]];
+            const sections=ribs.map(([x,y,z,chord])=>
+                [[0,0],[.09,.055],[.31,.10],[.70,.05],[.76,.04],[1,0],[.32,-.065],[0,0]]
+                    .map(([u,v])=>[x,y+v*chord,z+u*chord]));
+            for(let i=1;i<sections.length;i++){
+                const a=sections[i-1],b=sections[i];
+                const stripe=i===2||i===4||i===8;
+                const paint=[light,ink,stripe?accent:shell,ink,i===7?light:accent,ink,ink];
+                paint.forEach((color,j)=>panel(a[j],a[j+1],b[j+1],b[j],color));
+            }
+            const geo=new THREE.BufferGeometry();
+            geo.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+            geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+            geo.computeVertexNormals();
+            return new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+        }
+        function sweepWings(pilot,boost){
+            for(const wing of pilot.wings)wing.rotation.y=wing.scale.x*(boost?-.58:0);
+        }
         function flightPose(pilot){
-            pilot.limbs.forEach(({arm,leg},i)=>{
-                arm.rotation.z=(i?1:-1)*1.35;
+            if(!pilot.wings){
+                const right=gliderWing(),left=right.clone();
+                left.scale.x=-1;
+                pilot.wings=[left,right];
+                for(const wing of pilot.wings){
+                    wing.position.set(.17*wing.scale.x,.18,.42);
+                    pilot.add(wing);
+                }
+            }
+            sweepWings(pilot,false);
+            pilot.limbs.forEach(({arm,leg})=>{
+                arm.rotation.z=Math.sign(arm.position.x)*1.35;
                 leg.rotation.x=-.75;
             });
         }
@@ -1544,6 +1586,7 @@
             const boosted=Math.min(dt,boostLeft);
             const step=42*(dt+boosted);
             boostLeft=Math.max(0,boostLeft-dt);
+            sweepWings(player,boostLeft>0);
             boostWait=Math.max(0,boostWait-dt);
             const yaw=player.rotation.y;
             input.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
@@ -1558,8 +1601,9 @@
             }
             player.rotation.z=THREE.MathUtils.lerp(player.rotation.z,-.4*THREE.MathUtils.clamp(dx,-1,1),Math.min(1,6*dt));
             const behind=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
-            camera.position.copy(p).addScaledVector(behind,8);
-            camera.position.y+=4;
+            const setback=Math.max(8,4.7/camera.aspect);
+            camera.position.copy(p).addScaledVector(behind,setback);
+            camera.position.y+=setback*.5;
             camera.lookAt(p);
             camera.rotateX(.22+pitch);
             const [x,y,z]=flightPath[flightIndex];
