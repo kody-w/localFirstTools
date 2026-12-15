@@ -810,6 +810,7 @@
             <details id="sectors" hidden>
                 <summary></summary>
                 <div id="driveReview" hidden>
+                    <div id="driveHits" aria-label="Review lost lives"></div>
                     <canvas id="driveMap" width="720" height="240" aria-label="Driving lines from start to finish. Left edge of road at top, right at bottom."></canvas>
                     <input id="driveMetres" type="range" min="0" max="1000" aria-label="Review distance in metres">
                     <button id="drivePlay" type="button">Play</button>
@@ -1221,6 +1222,7 @@
         let hazards=[],bestHazards=[];
         const rewindFrames=new Array(3*TARGET_FPS);
         const sectorStarts=[];
+        const incidents=[];
         let practiceGoal=null,practiceSector=null;
         const takeover=document.getElementById('driveTakeover');
         const driveFinish=document.getElementById('driveFinish');
@@ -1239,14 +1241,14 @@
         }
         let practiceTail=null;
         let retry=null;
-        function takeWheel(tick,goal,sector=null,tail=false){
-            const saved=sector===null?rewindFrames[tick%rewindFrames.length]:sectorStarts[sector];
+        function takeWheel(tick,goal,sector=null,tail=false,incident=null){
+            const saved=incident?.saved??(sector===null?rewindFrames[tick%rewindFrames.length]:sectorStarts[sector]);
             if(gameState!=='gameover'||saved?.tick!==tick)return;
             pauseDrive();
             practiceSector=sector;
             practiceGoal=goal;
             practiceTail=tail?{tick,distance:saved.distance}:null;
-            retry={tick,frames:[drive[tick]],rows:[]};
+            retry={tick,frames:[drive[tick]],rows:[],incident};
             const shift=canvas.width/2-saved.center;
             const restore=items=>items.map(item=>({...item,x:item.x+shift}));
             obstacles=restore(saved.obstacles);
@@ -1285,6 +1287,11 @@
             menu.classList.remove('hidden');
             practiceResult.textContent=cleared?'Cleared the crash point! Original result unchanged.':'Practice crash. Try another line.';
             const tail=practiceTail;
+            if(retry.incident&&!tail){
+                const lost=retry.incident.saved.lives-lives;
+                practiceResult.textContent=cleared&&!lost?'Clean pass · No lives lost.':
+                    `Lost ${lost} ${lost===1?'life':'lives'} on this approach. Try another line.`;
+            }
             if(tail){
                 const ticks=Math.round(raceTime/FRAME_DURATION);
                 const comparison=splits.length===10?ticks-Math.round(splits[9]*TARGET_FPS):null;
@@ -1519,8 +1526,8 @@
             c.fillStyle=tint;c.textAlign='center';c.font='bold 24px system-ui';
             c.fillText(`${name} · ${(cm/100).toFixed(1)}m`,cx,33,width-12);
         }
-        function compareRetry({tick,frames,rows},sector,tail,cleared){
-            const end=tail||sector===null?drive.length-1:Math.round(splits[sector]*TARGET_FPS);
+        function compareRetry({tick,frames,rows,incident},sector,tail,cleared){
+            const end=incident&&!tail?incident.tick:tail||sector===null?drive.length-1:Math.round(splits[sector]*TARGET_FPS);
             const original=drive.slice(tick,end+1);
             const last=Math.max(original.length,frames.length)-1;
             const slider=document.getElementById('retryTick'),label=document.getElementById('retryTime');
@@ -1533,7 +1540,7 @@
                 const at=Math.floor(time),a=Math.min(at,original.length-1),b=Math.min(at,frames.length-1);
                 slider.value=at;
                 const oldEnd=a===original.length-1,newEnd=b===frames.length-1;
-                const impact=splits.length<10&&(tail||sector===null);
+                const impact=incident&&!tail||splits.length<10&&(tail||sector===null);
                 drawRoadReplay(c,original,a,180,360,'#ff98ed',oldEnd&&impact?'Impact':'Original',hazards,tick);
                 drawRoadReplay(c,frames,b,540,360,'#6fffe5',newEnd&&!cleared?'Impact':'Practice',rows,0);
                 const gap=(frames[b][0]-original[a][0])/100;
@@ -1674,6 +1681,7 @@
                 sector=i;
                 retryFilm.hidden=true;
                 practiceResult.textContent='';
+                for(const hit of hitButtons)hit.setAttribute('aria-pressed','false');
                 buttons.forEach((button,j)=>button.setAttribute('aria-pressed',String(i===j)));
                 if(crashed&&i===null)return reviewCrash(impact);
                 view.hidden=false;
@@ -1725,18 +1733,33 @@
                 cell.replaceChildren(button);
                 return button;
             });
+            const hitButtons=incidents.filter(hit=>hit.tick<drive.length-1).map(hit=>{
+                const button=document.createElement('button');
+                button.type='button';
+                button.textContent=`${hit.type} · ${hit.distance.toFixed(1)}m`;
+                button.onclick=()=>{
+                    pauseDrive();
+                    retryFilm.hidden=true;
+                    practiceResult.textContent='';
+                    for(const b of [...hitButtons,...buttons])b.setAttribute('aria-pressed',String(b===button));
+                    reviewCrash(hit.distance,hit);
+                    start.focus();
+                };
+                return button;
+            });
+            document.getElementById('driveHits').replaceChildren(...hitButtons);
             full.onclick=()=>selectSector(null);
             selectSector(null);
         }
-        function reviewCrash(goal){
+        function reviewCrash(goal,incident=null){
             const slider=document.getElementById('driveMetres');
             const c=document.getElementById('driveMap').getContext('2d');
             const start=document.getElementById('driveStart');
-            const last=drive.length-1,first=Math.max(0,last-3*TARGET_FPS);
+            const last=incident?.tick??drive.length-1,first=incident?.saved.tick??Math.max(0,last-3*TARGET_FPS);
             takeover.hidden=false;
             driveFinish.hidden=false;
             driveFinish.textContent='Dodge & practice to finish';
-            document.getElementById('driveFull').hidden=true;
+            document.getElementById('driveFull').hidden=!incident;
             document.getElementById('driveView').hidden=true;
             c.canvas.height=420;
             c.canvas.setAttribute('aria-label','Final approach to the crash with recorded obstacles');
@@ -1746,10 +1769,10 @@
             let cursor=last;
             function draw(tick){
                 slider.value=tick;
-                const from=tick===last?Math.max(first,last-2*TARGET_FPS):tick;
+                const from=incident?first:tick===last?Math.max(first,last-2*TARGET_FPS):tick;
                 takeover.textContent=`Practice from ${((last-from)/TARGET_FPS).toFixed(2)}s before impact`;
-                takeover.onclick=()=>takeWheel(from,goal);
-                driveFinish.onclick=()=>takeWheel(from,1000,null,true);
+                takeover.onclick=()=>takeWheel(from,goal,null,false,incident);
+                driveFinish.onclick=()=>takeWheel(from,1000,null,true,incident);
                 drawRoadReplay(c,drive,tick,360,720,'#6fffe5','You',hazards,0);
                 const text=`${(tick/TARGET_FPS).toFixed(2)}s · ${(drive[tick][0]/100).toFixed(1)}m · `+
                     (tick===last?'Impact':`${((last-tick)/TARGET_FPS).toFixed(2)}s to impact`);
@@ -1857,6 +1880,7 @@
             practiceGoal=practiceSector=practiceTail=null;
             retry=null;
             sectorStarts.length=0;
+            incidents.length=0;
             rewindFrames.fill(undefined);
             ghostRead++;
             if(!stagedGhost)ghostNote.textContent='';
@@ -2516,6 +2540,12 @@
                 if (!obs.hit && checkCollision(truck, obs)) {
                     if (!truck.invulnerable) {
                         obs.hit = true;
+                        if(sprintDate&&practiceGoal===null){
+                            const tick=Math.round(raceTime/FRAME_DURATION);
+                            const from=Math.max(0,tick-2*TARGET_FPS);
+                            const saved=rewindFrames[from%rewindFrames.length];
+                            if(saved?.tick===from)incidents.push({tick,distance,type:obs.type,saved});
+                        }
                         lives--;
                         score = Math.max(0, score - obs.damage);
                         playSound('hit');
