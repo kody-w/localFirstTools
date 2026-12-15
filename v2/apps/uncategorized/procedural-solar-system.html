@@ -49,6 +49,9 @@
         #day-chart { display:block; position:static; width:100%; height:88px; margin:8px auto;
             border-radius:8px; cursor:crosshair; pointer-events:auto; touch-action:pan-y }
         #day-summary { display:block; margin:6px 0; color:#bee2f3; font-variant-numeric:tabular-nums }
+        #sky-track summary { cursor:pointer; color:#80e5ff; padding:8px }
+        #sky-compass { display:block; position:static; width:min(100%,340px); height:auto; margin:auto; pointer-events:auto; cursor:crosshair }
+        #sky-track p { font-size:13px; color:#bee2f3 }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -986,6 +989,11 @@
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
         <output id="atlas-readout"></output>
         <p id="solar-elevation"></p>
+        <details id="sky-track">
+            <summary>Star path · local compass</summary>
+            <canvas id="sky-compass" width="600" height="600" aria-label="Sky above the selected site. North up, east right, overhead at centre."></canvas>
+            <p>Outer ring: horizon · Centre: overhead. Tap the daylight path to preview a time, or use the forecast slider.</p>
+        </details>
         <div id="forecast-controls">
             <label for="forecast">Daylight forecast · <span id="forecast-time">Now</span></label>
             <canvas id="day-chart" width="960" height="176" aria-hidden="true"></canvas>
@@ -1701,6 +1709,56 @@
         const daySummary=document.getElementById('day-summary');
         const chartSun=new THREE.Vector3();
         const dayAngles=new Float64Array(Math.round(forecast.max/forecast.step)+1);
+        const dayBearings=new Float64Array(dayAngles.length);
+        const skyTrack=document.getElementById('sky-track');
+        const skyCompass=document.getElementById('sky-compass');
+        const east=new THREE.Vector3(),north=new THREE.Vector3();
+        function bearing(direction){
+            return Math.atan2(direction.dot(east),direction.dot(north));
+        }
+        function skyPoint(altitude,azimuth){
+            const r=244*(1-2*altitude/Math.PI);
+            return [300+r*Math.sin(azimuth),300-r*Math.cos(azimuth)];
+        }
+        function drawSkyTrack(angle,azimuth){
+            const c=skyCompass.getContext('2d');
+            c.fillStyle='#071222';c.fillRect(0,0,600,600);
+            c.strokeStyle='#45617e';c.lineWidth=2;
+            for(let ring=1;ring<=3;ring++){
+                c.beginPath();c.arc(300,300,244*ring/3,0,Math.PI*2);c.stroke();
+            }
+            c.font='bold 26px monospace';c.textAlign='center';c.textBaseline='middle';
+            c.fillStyle='#b3eaff';
+            for(const [label,x,y] of [['N',300,27],['S',300,573],['E',573,300],['W',27,300]]){
+                c.fillText(label,x,y);
+            }
+            c.beginPath();c.moveTo(56,300);c.lineTo(544,300);c.moveTo(300,56);c.lineTo(300,544);c.stroke();
+            c.fillStyle='#ffce72';
+            for(let i=0;i<dayAngles.length;i++){
+                if(dayAngles[i]<0)continue;
+                const [x,y]=skyPoint(dayAngles[i],dayBearings[i]);
+                c.fillRect(x-2,y-2,4,4);
+            }
+            const [x,y]=skyPoint(Math.max(0,angle),azimuth);
+            c.beginPath();c.arc(x,y,12,0,2*Math.PI);
+            c.fillStyle=angle<0?'#071222':'#fff2cf';c.fill();
+            c.strokeStyle='#62fff4';c.lineWidth=5;c.stroke();
+            c.font='20px monospace';c.fillStyle='#62fff4';
+            c.fillText(angle<0?'Below horizon':'Above horizon',300,495);
+        }
+        skyTrack.ontoggle=()=>{if(skyTrack.open)updateSun()};
+        skyCompass.onclick=event=>{
+            const rect=skyCompass.getBoundingClientRect();
+            const px=600*(event.clientX-rect.left)/rect.width,py=600*(event.clientY-rect.top)/rect.height;
+            let closest=28,tick=-1;
+            for(let i=0;i<dayAngles.length;i++){
+                if(dayAngles[i]<0)continue;
+                const [x,y]=skyPoint(dayAngles[i],dayBearings[i]);
+                const distance=Math.hypot(x-px,y-py);
+                if(distance<closest){closest=distance;tick=i}
+            }
+            if(tick>=0)setForecast(tick*Number(forecast.step));
+        };
         let dayKey='';
         let peakOffset=0;
         function drawDayChart(normal){
@@ -1708,9 +1766,12 @@
             const span=Number(forecast.max),samples=dayAngles.length-1;
             const key=[focusedObject.uuid,atlasX,atlasY,elapsedSimulatedYears].join(':');
             if(dayKey!==key){
+                east.crossVectors(spinAxis,normal).normalize();
+                north.crossVectors(normal,east).normalize();
                 for(let i=0;i<=samples;i++){
                     const light=normal.dot(forecastSun(i*forecast.step*60,chartSun));
                     dayAngles[i]=Math.asin(THREE.MathUtils.clamp(light,-1,1));
+                    dayBearings[i]=bearing(chartSun);
                 }
                 dayKey=key;
             }
@@ -1775,7 +1836,11 @@
             const normal=selectedNormal();
             const angle = Math.asin(THREE.MathUtils.clamp(normal.dot(localSun),-1,1))*180/Math.PI;
             drawDayChart(normal);
-            elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon`;
+            const azimuth=bearing(localSun);
+            const degrees=(azimuth*180/Math.PI+360)%360;
+            const heading=['N','NE','E','SE','S','SW','W','NW'][Math.round(degrees/45)%8];
+            elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon · ${heading} ${degrees.toFixed(1)}°`;
+            if(skyTrack.open)drawSkyTrack(angle*Math.PI/180,azimuth);
             if (!horizon.hidden) drawHorizon(angle);
             else if (nightVisible) paintAtlas();
             nextSunUpdate = performance.now()+100;
