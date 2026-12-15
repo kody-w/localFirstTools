@@ -1067,8 +1067,8 @@
         <button id="save-btn" title="Save current system to browser storage" aria-label="Save solar system">Save System</button>
         <button id="recover-btn" hidden>Restore autosave</button>
         <button id="export-btn" title="Export system as JSON file" aria-label="Export solar system as JSON">Export JSON</button>
-        <button id="import-btn" title="Import system from JSON file" aria-label="Import solar system from JSON">Import JSON</button>
-        <input type="file" id="import-file" accept=".json" style="display: none;" aria-hidden="true">
+        <button id="import-btn" title="Import system JSON or an original eclipse postcard PNG">Import JSON / PNG</button>
+        <input type="file" id="import-file" accept=".json,.png" style="display: none;" aria-hidden="true">
     </div>
 
     <!-- Keyboard help panel -->
@@ -2332,9 +2332,55 @@
             inspectSurface(atlasX+move[0]*step,atlasY+move[1]*step);
         };
         document.getElementById('atlas-close').onclick = ()=>atlasDialog.close();
-        function saveSurfacePNG(canvas,name){
+        const postcardKey='tEXtSolarEclipse\0';
+        function pngCRC(bytes){
+            let crc=-1;
+            for(const byte of bytes){
+                crc^=byte;
+                for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+            }
+            return (crc^-1)>>>0;
+        }
+        async function openPostcard(file){
+            try{
+                const header=await file.slice(0,1024).arrayBuffer(),view=new DataView(header);
+                const length=view.getUint32(33)+4;
+                if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                    view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                    length+41>header.byteLength)throw Error();
+                const payload=new Uint8Array(header,37,length);
+                const text=new TextDecoder().decode(payload);
+                if(!text.startsWith(postcardKey)||view.getUint32(37+length)!==pngCRC(payload))throw Error();
+                const {version,seed,visit,x,y,epoch,forecast:offset}=JSON.parse(text.slice(postcardKey.length));
+                if(version!==1||![seed,x,y,epoch].every(Number.isSafeInteger)||seed<0||seed>=1e15||
+                    typeof visit!=='string'||!/^p\d{1,2}m\d{1,2}$/.test(visit)||x<0||x>=256||y<0||y>=128||
+                    epoch<0||epoch>=1e15||!Number.isFinite(offset)||offset<0||offset>24)throw Error();
+                const url=new URL(location.href);
+                url.search=new URLSearchParams({seed,visit,site:`${x},${y}`,epoch,forecast:offset.toFixed(2),view:'horizon'});
+                url.hash='';
+                location.assign(url.href);
+            }catch{
+                showNotification('Use an original eclipse postcard PNG from a seeded system.',true);
+            }
+        }
+        function saveSurfacePNG(canvas,name,postcard){
             const link = document.createElement('a');
             link.download = name+'.png';
+            if(postcard){
+                // Use Universe Explorer's bounded PNG waypoint layout immediately after IHDR.
+                const payload=new TextEncoder().encode(postcardKey+JSON.stringify(postcard));
+                const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
+                view.setUint32(0,payload.length-4);
+                chunk.set(payload,4);
+                view.setUint32(payload.length+4,pngCRC(payload));
+                canvas.toBlob(blob=>{
+                    if(!blob)return showNotification('Could not save postcard.',true);
+                    link.href=URL.createObjectURL(new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:'image/png'}));
+                    link.click();
+                    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+                },'image/png');
+                return;
+            }
             link.href = canvas.toDataURL('image/png');
             link.click();
         }
@@ -2358,7 +2404,9 @@
                 c.fillStyle=color;c.font=font;c.fillText(value,x,y,width);
             };
             const seed=currentSeed??'local',address=focusedAddress();
-            text('SOLAR BUILDER   /   SIMULATED OBSERVATION',40,46,920);
+            const postcard=currentSeed===null?null:{version:1,seed:currentSeed,visit:address,x:atlasX,y:atlasY,
+                epoch:Math.round(elapsedSimulatedYears),forecast:offset};
+            text('SOLAR BUILDER   /   SIMULATED OBSERVATION'+(postcard?'   /   IMPORT PNG TO REVISIT':''),40,46,1024);
             text(`${event.type} eclipse on ${focusedObject.userData.data.name}`,36,113,1040,'bold 54px sans-serif','#fff2d2');
             text(`SEED ${seed}  /  ${address}`,1104,50,400);
             text(`SITE ${atlasX},${atlasY}`,1104,100,400);
@@ -2373,7 +2421,7 @@
             text('EPOCH  /  YEARS',1104,741,400);
             text(String(Math.round(elapsedSimulatedYears)),1104,788,400,'bold 32px monospace','#fff2d2');
             text(`Forecast +${offset.toFixed(2)} Myr`,1104,865,400,'25px monospace','#78eed3');
-            saveSurfacePNG(page,`eclipse-${seed}-${address}-${atlasX}-${atlasY}-${offset.toFixed(2)}`);
+            saveSurfacePNG(page,`eclipse-${seed}-${address}-${atlasX}-${atlasY}-${offset.toFixed(2)}`,postcard);
         };
 
         function focusedAddress() {
@@ -4127,7 +4175,9 @@
         });
         document.getElementById('import-file').addEventListener('change', (e) => {
             if (e.target.files.length > 0) {
-                importSystem(e.target.files[0]);
+                const file=e.target.files[0];
+                if(file.type==='image/png'||/\.png$/i.test(file.name))openPostcard(file);
+                else importSystem(file);
                 e.target.value = ''; // Reset for next import
             }
         });
@@ -4319,10 +4369,11 @@
                 openAtlas(x,y);
                 const epoch = request.get('epoch'), offset = request.get('forecast');
                 if (/^\d{1,15}$/.test(epoch) && /^\d{1,2}(?:\.\d{1,2})?$/.test(offset) &&
-                    Number(offset)>0 && Number(offset)<=Number(forecast.max)) {
+                    Number(offset)>=0 && Number(offset)<=Number(forecast.max)) {
                     elapsedSimulatedYears = Number(epoch);
                     advanceOrbits(elapsedSimulatedYears/YEARS_PER_SECOND*60);
                     updateElapsedLabel();
+                    if(Number(offset)===0&&!isPaused)togglePause();
                     setForecast(Number(offset));
                     if (!nightVisible) atlasLight.click();
                 }
