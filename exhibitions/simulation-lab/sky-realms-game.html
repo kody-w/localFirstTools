@@ -767,7 +767,7 @@
 
         let pacePilot;
         function updatePace(seconds) {
-            const points = islandFlight ? flightGhost : (rival || recordLap)?.points;
+            const points = rival?.points || (islandFlight ? flightGhost : recordLap?.points);
             if ((islandFlight ? !seconds : started === null) || !points?.length || seconds > points[points.length-1][0]) {
                 if (pacePilot) pacePilot.visible = false;
                 return;
@@ -1397,10 +1397,12 @@
         const raceRival=document.getElementById('race-rival');
         let lapRead=0;
         function updateLapActions(){
-            document.getElementById('export-lap').disabled=!recordLap?.points.length;
+            document.getElementById('export-lap').disabled=islandFlight?!flightGhost:!recordLap?.points.length;
+            document.getElementById('apex-lap').hidden=islandFlight;
             document.getElementById('apex-lap').disabled=!recordLap?.points.length;
         }
         function bestGhostJSON(){
+            if(islandFlight)return JSON.stringify({format:'cloud-run-v1',time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points:flightGhost});
             const {time,splits,points}=recordLap;
             return JSON.stringify({format:'sky-circuit-v1',time,splits,points});
         }
@@ -1416,10 +1418,10 @@
             window.open(url.href,'_blank','noopener,noreferrer');
         };
         document.getElementById('export-lap').onclick=()=>{
-            if(!recordLap?.points.length)return;
+            if(islandFlight?!flightGhost:!recordLap?.points.length)return;
             const data=bestGhostJSON();
             const link=document.createElement('a');
-            link.download='sky-circuit-'+best.toFixed(2)+'s.json';
+            link.download=(islandFlight?'cloud-run-'+bestFlight.at(-1).toFixed(2):'sky-circuit-'+best.toFixed(2))+'s.json';
             link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
             link.click();
             setTimeout(()=>URL.revokeObjectURL(link.href),1000);
@@ -1437,8 +1439,10 @@
                 try {data=JSON.parse(await file.text())} catch {}
             }
             if(read!==lapRead || !skyBreak.open)return;
-            if(data?.format!=='sky-circuit-v1' || !validLap(data) || data.points.length<2 || data.points.at(-1)[0]!==data.time){
-                lapNote.textContent='Choose a complete Sky Circuit ghost under 256 KB. No change made.';
+            if(data?.format!==(islandFlight?'cloud-run-v1':'sky-circuit-v1') || !validLap(data) ||
+                data.points.length<2 || data.points.at(-1)[0]!==data.time ||
+                (islandFlight && !validFlightPoints(data.points))){
+                lapNote.textContent=`Choose a complete ${islandFlight?'Cloud Run':'Sky Circuit'} ghost under 256 KB. No change made.`;
                 return;
             }
             pendingRival=data;
@@ -1495,6 +1499,9 @@
         const flightKey='sky-realms:cloud-run:v1';
         let bestFlight=null,flightSplits=[];
         let flightGhost=null,flightTrack=[],trackInterval=.05;
+        function validFlightPoints(points){
+            return points.every(([,x,z,y])=>Math.abs(x)<=270 && Math.abs(z)<=270 && y>=0 && y<=100);
+        }
         try {
             const saved=JSON.parse(localStorage.getItem(flightKey));
             if(Array.isArray(saved) && saved.length===flightPath.length &&
@@ -1502,7 +1509,7 @@
             const points=JSON.parse(localStorage.getItem(flightKey+':replay'));
             if(bestFlight && Array.isArray(points) && points.length>=2 &&
                 validLap({time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points}) &&
-                points.every(p=>p.length===4) && points.at(-1)[0]===bestFlight.at(-1))flightGhost=points;
+                validFlightPoints(points) && points.at(-1)[0]===bestFlight.at(-1))flightGhost=points;
         } catch {}
         function gliderWing(){
             const [,accent,shell]=liveries[worn];
@@ -1621,9 +1628,10 @@
             const arrow=guideToGate(p.x,p.z);
             split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow}${Math.round(distance)}m\n`+
                 (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts');
-            if(bestFlight)split.textContent+='\n'+(flightIndex ?
-                `Island ${flightIndex} · ${paceDelta(flightSplits.at(-1)-bestFlight[flightIndex-1])}` :
-                `${flightGhost?'Pink pilot · ':''}Best ${bestFlight.at(-1).toFixed(2)}s`);
+            const reference=rival?.splits || bestFlight;
+            if(reference)split.textContent+='\n'+(flightIndex ?
+                `Island ${flightIndex} · ${paceDelta(flightSplits.at(-1)-reference[flightIndex-1])}` :
+                rival?`Pink pilot · Rival ${rival.time.toFixed(2)}s`:`${flightGhost?'Pink pilot · ':''}Best ${bestFlight.at(-1).toFixed(2)}s`);
             updatePace(flightTime);
             chart.clearRect(0,0,360,360);
             chart.save();
@@ -1666,8 +1674,9 @@
                 flightTime=crossing;
                 pauseSky();
                 document.getElementById('pause-title').textContent='Cloud Run complete';
-                showSectors(flightSplits,bestFlight);
+                showSectors(flightSplits,rival?[...rival.splits,rival.time]:bestFlight);
                 let result=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
+                if(rival)result+=` · ${paceDelta(flightTime-rival.time)} vs rival`;
                 if(!bestFlight || flightTime<bestFlight.at(-1)){
                     bestFlight=flightSplits;
                     flightGhost=flightTrack;
@@ -1679,6 +1688,7 @@
                     }
                     catch { result+=' (session only)'; }
                 }else result+=` · Best ${bestFlight.at(-1).toFixed(2)}s`;
+                updateLapActions();
                 document.getElementById('sky-progress').textContent=result;
                 document.getElementById('resume-sky').hidden=true;
                 document.getElementById('restart-lap').focus();
@@ -1707,7 +1717,7 @@
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
-            document.getElementById('lap-files').hidden=!timeTrial||islandFlight;
+            document.getElementById('lap-files').hidden=!timeTrial;
             updateLapActions();
             document.getElementById('clear-rival').hidden=!rival;
             lapNote.textContent=rival?`Rival: ${rival.time.toFixed(2)}s`:'';
