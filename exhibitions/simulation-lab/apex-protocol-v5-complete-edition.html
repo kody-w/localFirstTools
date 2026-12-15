@@ -1408,6 +1408,7 @@
                 <div id="sprint-position"></div>
                 <div id="sprint-splits"></div>
                 <div id="sprint-tip"></div>
+                <button type="button" id="practice-leg" hidden></button>
                 <button type="button" id="race-trace">Race my run</button>
                 <button type="button" id="save-trace">Export my ghost</button>
             </section>
@@ -7738,7 +7739,7 @@
             [8,-12,6,'RIGHT'],[9,0,6,'FORWARD'],[11,0,-18,'HOLD'],[12,0,-18,'FINISH']]
             .map(([t,x,z,cue])=>({t,p:[x,1.8,z],cue}));
         let chaseTime=0, chaseBest=null, chasePrevious;
-        let sprintLegs=null,sprintTimes;
+        let sprintLegs=null,sprintTimes,fullTrial=null,practiceRouteFrames=null;
         function fileLegs(duration){
             return Array.from({length:7},(_,i)=>({t:duration*(i/6),cue:`Part ${i+1}`}));
         }
@@ -8111,14 +8112,18 @@
             const items=draft.map(({type,x,z})=>({type,x,z}));
             downloadLab('stormline-deck.json',{format:'stormline-deck-v1',items});
         };
+        function clipRoute(route,start,end){
+            const frames=[{t:0,p:sampleRoute(route,start)}];
+            for(const {t,p} of route)if(t>start && t<end)frames.push({t:t-start,p});
+            frames.push({t:end-start,p:sampleRoute(route,end)});
+            return frames;
+        }
         document.getElementById('lab-save-route').onclick=()=>{
             if(!previewRoute.length)return;
             const first=previewRoute[0].t;
             const start=loopEnd===null?first:first+loopStart;
             const end=loopEnd===null?previewRoute.at(-1).t:first+loopEnd;
-            const frames=[{t:0,p:sampleRoute(previewRoute,start)}];
-            for(const {t,p} of previewRoute)if(t>start && t<end)frames.push({t:t-start,p});
-            frames.push({t:end-start,p:sampleRoute(previewRoute,end)});
+            const frames=clipRoute(previewRoute,start,end);
             const startSeconds=(previewName==='File'?Number(offset.value):0)+(loopEnd===null?0:loopStart);
             downloadLab('stormline-route.json',{format:'stormline-route-v1',startSeconds,frames});
         };
@@ -8697,6 +8702,7 @@
         function showMenu() {
             guestRoute=null;
             sprintLegs=null;
+            fullTrial=practiceRouteFrames=null;
             sprintTrace=[];
             setup=menuSetup;
             relay.visible=false;
@@ -8818,7 +8824,7 @@
             if(sprintLegs){
                 waveEvents.length=0;
                 relay.visible=false;
-                document.getElementById('wave-display').textContent=guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL';
+                document.getElementById('wave-display').textContent=fullTrial?'PRACTICE':guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL';
                 document.getElementById('wave-announce').classList.remove('show');
             }else spawnWave(state.wave);
 
@@ -8887,6 +8893,21 @@
         }
 
         const reviewTime=document.getElementById('sprint-time');
+        const practiceLeg=document.getElementById('practice-leg');
+        practiceLeg.onclick=()=>{
+            if(fullTrial){
+                guestRoute=fullTrial.route;
+                sprintLegs=fullTrial.legs;
+                chaseBest=fullTrial.best;
+                fullTrial=null;
+            }else if(practiceRouteFrames){
+                fullTrial={route:guestRoute,legs:sprintLegs,best:chaseBest};
+                guestRoute=practiceRouteFrames;
+                sprintLegs=fileLegs(guestRoute.at(-1).t);
+                chaseBest=null;
+            }else return;
+            restartGame();
+        };
         document.getElementById('save-trace').onclick=()=>{
             if(!validRoute(sprintTrace))return;
             downloadLab('stormline-ghost.json',{format:'stormline-route-v1',startSeconds:0,frames:sprintTrace});
@@ -8937,6 +8958,8 @@
             const total=sprintLegs.at(-1).t;
             reviewTime.max=total;
             reviewTime.value=total/2;
+            practiceRouteFrames=null;
+            practiceLeg.textContent='Return to full trial';
             let worst=.005,tip=percent===100?'Perfect tracking. Every leg was inside 3 m.':'Less than 0.01s lost per leg.';
             sprintTimes.forEach((inside,i)=>{
                 const {t,cue}=sprintLegs[i],duration=sprintLegs[i+1].t-t;
@@ -8953,9 +8976,18 @@
                     worst=lost;
                     reviewTime.value=t+duration/2;
                     tip=`Most time lost: ${lost.toFixed(2)}s on ${cue} at ${stamp}s.`;
+                    if(!fullTrial){
+                        const start=Math.max(0,t-1),end=Math.min(total,sprintLegs[i+1].t+1);
+                        const clip=clipRoute(guestRoute,start,end);
+                        const [sx,,sz]=clip[0].p;
+                        const shifted=clip.map(({t,p:[x,y,z]})=>({t,p:[x-sx,y,z-sz+6]}));
+                        practiceRouteFrames=end-start<total && shifted.every(({p})=>Math.hypot(p[0],p[2])<=48)?shifted:null;
+                        practiceLeg.textContent=`Practice ${cue} · ${Number((end-start).toFixed(2))}s`;
+                    }
                 }
             });
-            document.getElementById('sprint-grade').textContent=`${guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL'} · ${percent}%`;
+            practiceLeg.hidden=!fullTrial&&!practiceRouteFrames;
+            document.getElementById('sprint-grade').textContent=`${fullTrial?'PRACTICE':guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL'} · ${percent}%`;
             document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / ${Number(total.toFixed(2))}s in range · Best ${chaseBest}%`;
             document.getElementById('sprint-tip').textContent=tip;
             gameOver();
