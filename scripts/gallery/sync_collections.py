@@ -2,6 +2,7 @@
 
 from collections import Counter
 from datetime import date
+from hashlib import sha256
 import json
 from pathlib import Path
 from subprocess import check_output
@@ -12,6 +13,14 @@ import vibe_gallery_updater as gallery
 DEV = Path("../localtoolsdev")
 ZOO = Path("../localFirstTools-main")
 NEXUS = "origin/claude/nexus-qr-clone-functionality-6bo23m"
+
+# Keep the enhanced local tree only while the reviewed upstream source is unchanged.
+LOCAL_UPGRADES = {
+    "localFirstTools-main/apps/audio-music/infinite-cave-roguelike-3d.html":
+        ("98c2c4bec60d327a912da1653839565e4b6942ef73f4642975e32f63096614e8", " — Daily Descent"),
+    "localFirstTools-main/apps/experimental-ai/ray-march-studio.html":
+        ("9074668c14d95463eadcda9aead0d3ba2e3627002fcccfcd47030a4267c81e92", " — Cinematic Flights"),
+}
 
 # Reviewed dependencies include dynamically constructed paths to sibling apps,
 # live feeds, media and shared state, not just literal script/link tags.
@@ -70,6 +79,11 @@ def sync():
         if mode == "local":
             dest = Path("collections") / source
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if source in LOCAL_UPGRADES:
+                upstream, label = LOCAL_UPGRADES[source]
+                if sha256(content).hexdigest() != upstream or not dest.is_file():
+                    raise ValueError(f"Review upstream changes or missing upgrade: {dest}")
+                content = dest.read_bytes()
             if dest.exists() and dest.read_bytes() != content:
                 raise ValueError(f"Review changed edition before overwriting {dest}")
             if not dest.exists():
