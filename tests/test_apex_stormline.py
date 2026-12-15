@@ -27,6 +27,10 @@ require('node:vm').runInThisContext(
   const gaps=routeGaps(opposing,back,.4);
   assert(gaps.nearest.time===1 && gaps.nearest.gap<1e-9);
   assert(gaps.furthest.time===0 && Math.abs(gaps.furthest.gap-10)<1e-9);
+  assert(Math.abs(gaps.together-.6)<1e-9 && gaps.spans.length===1);
+  assert(Math.abs(gaps.loss.end-gaps.loss.start-.7)<1e-9);
+  assert.equal(contacts.length,0);
+  assert.equal(routeGaps(opposing,opposing,0).loss,null);
   assert.equal(routeGaps(opposing,back,4),null);
   assert.deepEqual(routeGaps(opposing,[{t:1,p:[0,1,0]},{t:1.25,p:[0,5,0]},{t:3,p:[10,1,0]}],0).furthest.time,.25);
   const UpgradePool=[{name:'Health Boost'}];
