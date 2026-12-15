@@ -4475,11 +4475,11 @@
                 const menuBar = document.createElement('div');
                 menuBar.style.cssText = 'background: var(--button-face); padding: 2px; border-bottom: 1px solid var(--button-shadow); display: flex; gap: 2px; flex-wrap: wrap;';
                 menuBar.innerHTML = `
-                    <button class="btn" onclick="emulator.notepadNew()">New</button>
-                    <button class="btn" onclick="emulator.notepadSave()">Save</button>
-                    <button class="btn" onclick="emulator.notepadLoad()">Load</button>
-                    <button class="btn" onclick="emulator.notepadDownload()">Download</button>
-                    <button class="btn" onclick="emulator.notepadUpload()">Upload File</button>
+                    <button class="btn" onclick="emulator.notepadNew(this)">New</button>
+                    <button class="btn" onclick="emulator.notepadSave(this)">Save</button>
+                    <button class="btn" onclick="emulator.notepadLoad(this)">Load</button>
+                    <button class="btn" onclick="emulator.notepadDownload(this)">Download</button>
+                    <button class="btn" onclick="emulator.notepadUpload(this)">Upload File</button>
                     <div style="width: 1px; background: #808080; margin: 0 4px;"></div>
                     <button class="btn" onclick="emulator.notepadFind()" title="Find (Ctrl+F)">Find</button>
                     <button class="btn" onclick="emulator.notepadReplace()" title="Replace (Ctrl+H)">Replace</button>
@@ -4514,6 +4514,8 @@
                         const reader = new FileReader();
                         reader.onload = (event) => {
                             textarea.value = event.target.result;
+                            textarea.dataset.file = file.name;
+                            textarea.dataset.folder = 'documents';
                             SafeStorage.setItem('notepad-autosave', textarea.value);
                         };
                         reader.readAsText(file);
@@ -4528,8 +4530,13 @@
                 this.windowManager.createWindow('Untitled - Notepad', content, { width: 500, height: 400 });
             }
 
-            notepadNew() {
-                const textarea = document.getElementById('notepad-textarea');
+            notepadEditor(button) {
+                return button?.parentElement.parentElement.querySelector('textarea') ||
+                    document.getElementById('notepad-textarea');
+            }
+
+            notepadNew(button) {
+                const textarea = this.notepadEditor(button);
                 if (textarea) {
                     if (textarea.value) {
                         window.dialogManager.confirm(
@@ -4538,6 +4545,8 @@
                             (button) => {
                                 if (button === 'Yes') {
                                     textarea.value = '';
+                                    delete textarea.dataset.file;
+                                    delete textarea.dataset.folder;
                                     SafeStorage.setItem('notepad-autosave', '');
                                     this.notepadState.currentFile = null;
                                 }
@@ -4546,56 +4555,115 @@
                         return;
                     }
                     textarea.value = '';
+                    delete textarea.dataset.file;
+                    delete textarea.dataset.folder;
                     SafeStorage.setItem('notepad-autosave', '');
                     this.notepadState.currentFile = 'Untitled';
                 }
             }
 
-            notepadSave() {
-                const textarea = document.getElementById('notepad-textarea');
-                if (textarea) {
-                    const filename = prompt('Enter filename:', this.notepadState?.currentFile || 'document');
-                    if (filename) {
-                        SafeStorage.setItem('notepad-file-' + filename, textarea.value);
-                        this.notepadState.currentFile = filename;
-                        window.dialogManager.info(`Saved as: ${filename}`, 'Notepad');
-                    }
-                }
-            }
+            notepadSave(button) { this.notepadFiles(button, true); }
+            notepadLoad(button) { this.notepadFiles(button, false); }
 
-            notepadLoad() {
-                const filename = prompt('Enter filename to load:');
-                if (filename) {
-                    const content = SafeStorage.getItem('notepad-file-' + filename);
-                    if (content !== null) {
-                        const textarea = document.getElementById('notepad-textarea');
-                        if (textarea) {
-                            textarea.value = content;
-                            SafeStorage.setItem('notepad-autosave', content);
-                            this.notepadState.currentFile = filename;
-                            window.dialogManager.info(`Loaded: ${filename}`, 'Notepad');
+            notepadFiles(button, saving) {
+                const editor = this.notepadEditor(button);
+                if (!editor) return;
+                const folder = 'C:/My Documents';
+                const prefix = 'notepad-file-';
+                const dialog = document.createElement('dialog');
+                dialog.style.cssText = 'width:min(340px,85vw);margin:auto;padding:12px;background:var(--button-face);border:3px outset #eee;font:13px sans-serif';
+                dialog.innerHTML = `
+                    <form style="display:grid;gap:8px">
+                        <strong style="background:navy;color:white;padding:5px">Notepad — ${saving ? 'Save as' : 'Open'}</strong>
+                        <label>Location
+                            <select name="folder">
+                                <option value="documents">C:/My Documents</option>
+                                <option value="legacy">Classic Notepad</option>
+                            </select>
+                        </label>
+                        <select name="files" size="6" aria-label="Saved documents" style="width:100%"></select>
+                        <label>File name <input name="filename" required autocomplete="off"></label>
+                        <div role="alert" style="color:maroon"></div>
+                        <div><button class="btn" type="submit">${saving ? 'Save' : 'Open'}</button>
+                        <button class="btn" type="button">Cancel</button></div>
+                    </form>`;
+                const form = dialog.querySelector('form');
+                const {folder:location, files, filename} = form.elements;
+                const error = dialog.querySelector('[role=alert]');
+                const refresh = () => {
+                    error.textContent = '';
+                    try {
+                        const names = location.value === 'legacy'
+                            ? Object.keys(localStorage).filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length))
+                            : window.virtualFS.listFolder(folder).filter(f=>f.type==='file').map(f=>f.name);
+                        files.replaceChildren(...names.sort().map(name=>new Option(name,name)));
+                        files.selectedIndex = -1;
+                    } catch { error.textContent = 'Storage unavailable. Use Download to keep a copy.'; }
+                };
+                location.value = editor.dataset.folder || 'documents';
+                filename.value = saving ? editor.dataset.file || 'Untitled.txt' : '';
+                location.onchange = () => { if (!saving) filename.value=''; refresh(); };
+                files.onchange = () => { filename.value = files.value; };
+                files.ondblclick = () => { if (!saving && files.value) form.requestSubmit(); };
+                dialog.querySelector('[type=button]').onclick = () => dialog.close();
+                dialog.onclose = () => dialog.remove();
+                form.onsubmit = event => {
+                    event.preventDefault();
+                    const name = filename.value;
+                    const legacy = location.value === 'legacy';
+                    const path = `${folder}/${name}`;
+                    if (!name.trim() || (!legacy && (/[\\/:]/.test(name) || name in Object.prototype || ['.','..'].includes(name)))) {
+                        error.textContent = 'Choose a file name without a folder path.';
+                        return;
+                    }
+                    const previous = legacy ? SafeStorage.getItem(prefix+name) : window.virtualFS.readFile(path);
+                    if (saving) {
+                        if (!legacy && window.virtualFS.navigate(path)?.type === 'folder') {
+                            error.textContent = 'A folder already has that name.';
+                            return;
+                        }
+                        if (previous !== null && previous !== editor.value && !confirm(`Replace ${name}?`)) return;
+                        const saved = legacy ? SafeStorage.setItem(prefix+name,editor.value) :
+                            window.virtualFS.createFile(path,editor.value);
+                        if (!saved) {
+                            error.textContent = 'Could not save. Use Download to keep a copy.';
+                            return;
                         }
                     } else {
-                        window.dialogManager.error(`File not found: ${filename}`, 'Notepad');
+                        if (typeof previous !== 'string') { error.textContent='File not found.'; return; }
+                        if (editor.value && editor.value !== previous && !confirm('Replace the current text?')) return;
+                        editor.value = previous;
+                        editor.dispatchEvent(new Event('input'));
                     }
-                }
+                    editor.dataset.folder = location.value;
+                    editor.dataset.file = name;
+                    this.notepadState.currentFile = name;
+                    dialog.close();
+                    editor.focus();
+                };
+                refresh();
+                document.body.appendChild(dialog);
+                dialog.showModal();
+                if (saving) filename.select();
+                else files.focus();
             }
 
-            notepadDownload() {
-                const textarea = document.getElementById('notepad-textarea');
+            notepadDownload(button) {
+                const textarea = this.notepadEditor(button);
                 if (textarea) {
                     const blob = new Blob([textarea.value], { type: 'text/plain' });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = (this.notepadState?.currentFile || 'document') + '.txt';
+                    const name = textarea.dataset.file || 'document';
+                    a.download = /\.txt$/i.test(name) ? name : name + '.txt';
                     a.click();
                     URL.revokeObjectURL(url);
                 }
             }
 
-            notepadUpload() {
-                const fileInput = document.getElementById('notepad-file-input');
+            notepadUpload(button) {
+                const fileInput = this.notepadEditor(button)?.parentElement.querySelector('input[type=file]');
                 if (fileInput) {
                     fileInput.click();
                 }
@@ -16150,8 +16218,10 @@ ${JSON.stringify(state, null, 2)}
             setItem(key, value) {
                 try {
                     localStorage.setItem(key, value);
+                    return true;
                 } catch (e) {
                     console.warn('LocalStorage setItem failed:', e);
+                    return false;
                 }
             },
             removeItem(key) {
@@ -16561,6 +16631,7 @@ ${JSON.stringify(state, null, 2)}
 
                 const now = new Date().toISOString();
                 const isNew = !parent.children[fileName];
+                const previous = parent.children[fileName];
 
                 parent.children[fileName] = {
                     type: 'file',
@@ -16572,8 +16643,10 @@ ${JSON.stringify(state, null, 2)}
                     modified: now
                 };
 
-                this.saveToStorage();
-                return true;
+                if (this.saveToStorage()) return true;
+                if (isNew) delete parent.children[fileName];
+                else parent.children[fileName] = previous;
+                return false;
             }
 
             /**
@@ -16664,8 +16737,7 @@ ${JSON.stringify(state, null, 2)}
              */
             saveToStorage() {
                 try {
-                    SafeStorage.setItem('win95_virtual_fs', JSON.stringify(this.root));
-                    return true;
+                    return SafeStorage.setItem('win95_virtual_fs', JSON.stringify(this.root));
                 } catch (e) {
                     console.error('Failed to save file system:', e);
                     return false;
