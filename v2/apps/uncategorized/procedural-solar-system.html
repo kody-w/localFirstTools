@@ -1530,10 +1530,11 @@
         }
         horizonToggle.onclick = ()=>setHorizon(horizon.hidden);
 
-        function drawHorizon(angle) {
+        function drawHorizon(angle,event=null) {
             const ctx = horizon.getContext('2d');
-            const day = THREE.MathUtils.clamp((angle+12)/32,0,1);
-            const twilight = Math.max(0,1-Math.abs(angle)/17);
+            const light=1-(event?.coverage||0);
+            const day = THREE.MathUtils.clamp((angle+12)/32,0,1)*light;
+            const twilight = Math.max(0,1-Math.abs(angle)/17)*light;
             const starTint = new THREE.Color(starData.color);
             const random = mulberry32((currentSeed ?? 0)^Math.imul(atlasX,65537)^atlasY);
             const sky = ctx.createLinearGradient(0,0,0,374);
@@ -1552,12 +1553,26 @@
             glow.addColorStop(0,'#fff6cf');
             glow.addColorStop(.25,'#ffda9670');
             glow.addColorStop(1,'#ff9c5400');
+            ctx.globalAlpha=light;
             ctx.fillStyle = glow;
             ctx.fillRect(0,0,1024,512);
+            ctx.globalAlpha=1;
             ctx.fillStyle = starTint.lerp(new THREE.Color(0xffffff),.75).getStyle();
             ctx.beginPath();
             ctx.arc(512,y,28,0,Math.PI*2);
             ctx.fill();
+            if(event){
+                const scale=28/event.sun;
+                const x=512+event.gap*scale*Math.cos(event.angle);
+                const py=y+event.gap*scale*Math.sin(event.angle);
+                ctx.save();
+                ctx.globalAlpha=THREE.MathUtils.clamp(1+(event.planet+event.sun-event.gap)/(3*event.sun),0,1);
+                ctx.beginPath();ctx.arc(x,py,event.planet*scale,0,Math.PI*2);
+                ctx.shadowBlur=18;ctx.shadowColor='#ffc886';
+                ctx.fillStyle='#03071a';ctx.fill();
+                ctx.lineWidth=2;ctx.strokeStyle='#b0caff';ctx.stroke();
+                ctx.restore();
+            }
 
             // Sample the map for a repeatable silhouette, not a measured elevation model.
             const image = focusedObject.material.map.image;
@@ -1727,7 +1742,7 @@
         const eclipseDisc=document.getElementById('eclipse-disc');
         const eclipseLabel=document.getElementById('eclipse-label');
         const siteStar=new THREE.Vector3(),siteParent=new THREE.Vector3();
-        function eclipseAt(steps,normal){
+        function eclipseAt(steps,normal,includeApproach=false){
             // Unlike the global daylight map, apparent discs depend on observer parallax.
             const radius=focusedObject.geometry.parameters.radius;
             forecastSun(steps,siteStar,siteParent);
@@ -1738,22 +1753,37 @@
             const sun=Math.asin(Math.min(1,star.geometry.parameters.radius/sd));
             const planet=Math.asin(Math.min(1,focusedObject.parent.geometry.parameters.radius/pd));
             const gap=siteStar.angleTo(siteParent);
-            if(!sun || !planet || gap>=sun+planet)return null;
-            const type=planet>=gap+sun?'Total':sun>=gap+planet?'Annular':'Partial';
+            if(!sun || !planet || gap>=planet+sun*(includeApproach?4:1))return null;
+            const type=gap>=sun+planet?null:planet>=gap+sun?'Total':sun>=gap+planet?'Annular':'Partial';
             return {type,sun,planet,gap};
+        }
+        function coveredFraction({type,sun,planet,gap}){
+            if(!type)return 0;
+            if(type==='Total')return 1;
+            if(type==='Annular')return (planet/sun)**2;
+            // Overlap of two apparent discs, as a fraction of the stellar disc.
+            const segment=(radius,other)=>{
+                const angle=Math.acos(THREE.MathUtils.clamp((gap*gap+radius*radius-other*other)/(2*gap*radius),-1,1));
+                return radius*radius*(angle-Math.sin(angle)*Math.cos(angle));
+            };
+            return THREE.MathUtils.clamp((segment(sun,planet)+segment(planet,sun))/(Math.PI*sun*sun),0,1);
         }
         function showEclipse(normal){
             const moon=focusedObject.userData.type==='moon';
             eclipseButton.hidden=!moon;
-            const event=moon&&eclipseAt(forecast.valueAsNumber*60,normal);
-            eclipseDisc.hidden=!event;
-            eclipseLabel.textContent=event?`${event.type} eclipse by ${focusedObject.parent.userData.data.name} · dashed outline marks the star. Horizon art does not show eclipses.`:'';
+            const event=moon&&eclipseAt(forecast.valueAsNumber*60,normal,true);
+            eclipseDisc.hidden=!event?.type;
+            eclipseLabel.textContent='';
             if(!event)return;
-            const c=eclipseDisc.getContext('2d');
-            const scale=100/Math.max(event.sun,event.planet+event.gap);
             const right=siteStar.clone().cross(normal).normalize();
             const up=right.clone().cross(siteStar).normalize();
             const angle=Math.atan2(-siteParent.dot(up),siteParent.dot(right));
+            event.angle=angle;
+            event.coverage=coveredFraction(event);
+            if(!event.type)return event;
+            eclipseLabel.textContent=`${event.type} eclipse by ${focusedObject.parent.userData.data.name} · ${(100*event.coverage).toFixed(1)}% covered · dashed outline marks the star.`;
+            const c=eclipseDisc.getContext('2d');
+            const scale=100/Math.max(event.sun,event.planet+event.gap);
             c.fillStyle='#08132a';c.fillRect(0,0,400,240);
             c.shadowColor='#ff963e';c.shadowBlur=28;
             c.beginPath();c.arc(200,120,event.sun*scale,0,2*Math.PI);c.fillStyle='#ffde87';c.fill();
@@ -1763,6 +1793,7 @@
             c.setLineDash([4,5]);c.strokeStyle='#ffcd98';
             c.beginPath();c.arc(200,120,event.sun*scale,0,2*Math.PI);c.stroke();
             c.setLineDash([]);
+            return event;
         }
         eclipseButton.onclick=()=>{
             stopForecast();
@@ -1910,13 +1941,13 @@
             const normal=selectedNormal();
             const angle = Math.asin(THREE.MathUtils.clamp(normal.dot(localSun),-1,1))*180/Math.PI;
             drawDayChart(normal);
-            showEclipse(normal);
+            const eclipse=showEclipse(normal);
             const azimuth=bearing(localSun);
             const degrees=(azimuth*180/Math.PI+360)%360;
             const heading=['N','NE','E','SE','S','SW','W','NW'][Math.round(degrees/45)%8];
             elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon · ${heading} ${degrees.toFixed(1)}°`;
             if(skyTrack.open)drawSkyTrack(angle*Math.PI/180,azimuth);
-            if (!horizon.hidden) drawHorizon(angle);
+            if (!horizon.hidden) drawHorizon(angle,eclipse);
             else if (nightVisible) paintAtlas();
             nextSunUpdate = performance.now()+100;
         }
