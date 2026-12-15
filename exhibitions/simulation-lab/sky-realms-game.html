@@ -838,10 +838,10 @@
 
         const previousPilot = new THREE.Vector3();
         let pilotStep = 0;
-        function gateEntry(){
+        function gateEntry(radius=2.1,ceiling=6.4){
             const dx=player.position.x-previousPilot.x,dz=player.position.z-previousPilot.z;
             const x=previousPilot.x-gate.position.x,z=previousPilot.z-gate.position.z;
-            const a=dx*dx+dz*dz, b=x*dx+z*dz, c=x*x+z*z-2.1*2.1;
+            const a=dx*dx+dz*dz, b=x*dx+z*dz, c=x*x+z*z-radius*radius;
             // Clip this movement segment to the ring footprint, then to its height.
             let enter=0, exit=1;
             if(a>0){
@@ -852,9 +852,9 @@
                 exit=Math.min(1,(-b+root)/a);
             }else if(c>=0)return null;
             const dy=player.position.y-previousPilot.y;
-            if(dy<0)enter=Math.max(enter,(6.4-previousPilot.y)/dy);
-            else if(dy>0)exit=Math.min(exit,(6.4-previousPilot.y)/dy);
-            else if(previousPilot.y>=6.4)return null;
+            if(dy<0)enter=Math.max(enter,(ceiling-previousPilot.y)/dy);
+            else if(dy>0)exit=Math.min(exit,(ceiling-previousPilot.y)/dy);
+            else if(previousPilot.y>=ceiling)return null;
             return enter<exit ? enter : null;
         }
 
@@ -1451,8 +1451,11 @@
             document.getElementById('pause-title').textContent='Sky Circuit';
             document.getElementById('sky-progress').textContent=finish;
             const benchmark=previous && [...previous.splits,previous.time];
-            document.getElementById('lap-reference').textContent=rival?'vs rival':benchmark?'vs prior best':'Elapsed';
             if(rival)document.getElementById('sky-progress').textContent+=`\n${paceDelta(times.at(-1)-rival.time)} vs rival`;
+            showSectors(times,benchmark);
+        }
+        function showSectors(times,benchmark){
+            document.getElementById('lap-reference').textContent=rival?'vs rival':benchmark?'vs prior best':'Elapsed';
             const body=lapSectors.querySelector('tbody');
             body.replaceChildren();
             const sector=(list,i)=>list[i]-(list[i-1]??0);
@@ -1461,7 +1464,8 @@
                 const row=body.insertRow();
                 const heading=document.createElement('th');
                 heading.scope='row';
-                heading.textContent=i===times.length-1?'Finish':`Gate ${i+1}`;
+                heading.textContent=islandFlight ? (i===times.length-1?'Skyport':`Island ${i+1}`) :
+                    (i===times.length-1?'Finish':`Gate ${i+1}`);
                 row.append(heading);
                 const duration=sector(times,i);
                 row.insertCell().textContent=duration.toFixed(2)+'s';
@@ -1475,16 +1479,24 @@
                 delta.className=difference>0?'loss':difference<0?'gain':'';
                 if(difference>lost){lost=difference;leg=heading.textContent}
             });
-            lapSectors.querySelector('p').textContent=!benchmark?'First sector record. Race your pink ghost next lap.':
+            lapSectors.querySelector('p').textContent=!benchmark?(islandFlight?'Fly again to compare each leg.':'First sector record. Race your pink ghost next lap.'):
                 lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every reference sector.';
             lapSectors.hidden=false;
             skyBreak.scrollTop=0;
         }
         let timeTrial=false, islandFlight=false;
         const flightPath=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
+        const flightKey='sky-realms:cloud-run:v1';
+        let bestFlight=null,flightSplits=[];
+        try {
+            const saved=JSON.parse(localStorage.getItem(flightKey));
+            if(Array.isArray(saved) && saved.length===flightPath.length &&
+                saved.every((t,i)=>Number.isFinite(t) && t>(saved[i-1]??0)))bestFlight=saved;
+        } catch {}
         let flightIndex=0,flightTime=0,boostLeft=0,boostWait=0;
         function resetFlight(){
             flightIndex=flightTime=boostLeft=boostWait=0;
+            flightSplits=[];
             player.position.set(0,70,0);
             player.rotation.set(0,0,0);
             pitch=0;
@@ -1504,14 +1516,16 @@
             const dx=(pad?.x||0)+movePad.x+Number(!!keys.d)-Number(!!keys.a);
             const dz=(pad?.z||0)+movePad.z+Number(!!keys.s)-Number(!!keys.w);
             const input=new THREE.Vector3(dx,0,dz).clampLength(0,1);
-            if(flightTime || input.lengthSq()>.001)flightTime+=dt;
+            if(flightTime || input.lengthSq()>0)flightTime+=dt;
             if((keys[' ']||pad?.jump||jumpTap)&&!boostWait){boostLeft=.9;boostWait=4}
             jumpTap=false;
-            const step=42*dt+42*Math.min(dt,boostLeft);
+            const boosted=Math.min(dt,boostLeft);
+            const step=42*(dt+boosted);
             boostLeft=Math.max(0,boostLeft-dt);
             boostWait=Math.max(0,boostWait-dt);
             const yaw=player.rotation.y;
             input.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
+            previousPilot.copy(p);
             p.addScaledVector(input,step);
             p.x=THREE.MathUtils.clamp(p.x,-270,270);
             p.z=THREE.MathUtils.clamp(p.z,-270,270);
@@ -1534,6 +1548,9 @@
             const arrow=['↑','↗','→','↘','↓','↙','←','↖'][(Math.round(angle*4/Math.PI)+8)%8];
             split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow} ${Math.round(distance)}m\n`+
                 (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts');
+            if(bestFlight)split.textContent+='\n'+(flightIndex ?
+                `Island ${flightIndex} · ${paceDelta(flightSplits.at(-1)-bestFlight[flightIndex-1])}` :
+                `Best ${bestFlight.at(-1).toFixed(2)}s`);
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
@@ -1545,12 +1562,26 @@
             chart.translate(p.x,p.z);chart.rotate(-yaw);
             chart.fillStyle='white';chart.beginPath();chart.moveTo(0,-14);chart.lineTo(10,10);chart.lineTo(-10,10);chart.fill();
             chart.restore();
-            if(distance>=9)return;
+            const entry=gateEntry(9,Infinity);
+            if(entry===null)return;
+            // A boost can expire partway through this frame. Convert distance back to time.
+            const travel=entry*(dt+boosted);
+            const crossing=flightTime-dt+travel-Math.min(boosted,travel/2);
+            flightSplits.push(crossing);
             flightIndex++;
             if(flightIndex===flightPath.length){
+                flightTime=crossing;
                 pauseSky();
                 document.getElementById('pause-title').textContent='Cloud Run complete';
-                document.getElementById('sky-progress').textContent=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
+                showSectors(flightSplits,bestFlight);
+                let result=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
+                if(!bestFlight || flightTime<bestFlight.at(-1)){
+                    bestFlight=flightSplits;
+                    result+=' · Personal best';
+                    try { localStorage.setItem(flightKey,JSON.stringify(bestFlight)); }
+                    catch { result+=' (session only)'; }
+                }else result+=` · Best ${bestFlight.at(-1).toFixed(2)}s`;
+                document.getElementById('sky-progress').textContent=result;
                 document.getElementById('resume-sky').hidden=true;
                 document.getElementById('restart-lap').focus();
             }
