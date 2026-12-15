@@ -84,6 +84,8 @@
         #trail-distance { color:#90ffff }
         #survey-status { color:#ffadf4; white-space:pre-line }
         #survey-toggle { pointer-events:auto; width:auto }
+        #film-spot { pointer-events:auto; width:auto }
+        #film-spot[aria-pressed=true] { color:#ffadad; border-color:#ff7979 }
         #survey-walk,#survey-camera { pointer-events:auto; width:100%; padding:7px 2px; margin:4px 0; font:12px monospace; letter-spacing:0 }
         #suit-preview:not([hidden]) { position:fixed; top:14px; right:12px; width:min(210px,calc(100vw - 202px)); box-sizing:border-box; padding:8px; background:#001625ed; border:1px solid #71ffff; color:white; font-size:12px; pointer-events:auto }
         @media(max-width:350px) { #suit-preview .button-row { flex-direction:column; gap:0 } }
@@ -207,6 +209,7 @@
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
         <button id="photo-spot" style="pointer-events:auto;width:auto">Photo PNG</button>
+        <button id="film-spot" hidden aria-pressed="false">Film 30s</button>
         <button id="survey-toggle">Start survey</button>
         <button id="survey-card" hidden>Field map PNG</button>
         <button id="ground-view">First person</button>
@@ -2237,6 +2240,10 @@
             }
             
             composer.render();
+            if(fieldFilm){
+                if(STATE.view==='SURFACE'&&!STATE.transitioning)fieldFilm.frame();
+                else fieldFilm.stop();
+            }
         }
 
         // --- Location in the address, seed form, export and import ---
@@ -2415,6 +2422,77 @@
             }
             throw new Error('No intact waypoint. Use an original Photo PNG or Field map PNG.');
         }
+        const filmButton=document.getElementById('film-spot');
+        const filmType=window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream&&
+            ['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
+        let fieldFilm=null;
+        filmButton.hidden=!filmType;
+        document.addEventListener('visibilitychange',()=>{if(document.hidden)fieldFilm?.stop()});
+        filmButton.onclick=()=>{
+            if(fieldFilm)return fieldFilm.stop();
+            if(STATE.view!=='SURFACE'||STATE.transitioning)return;
+            const source=renderer.domElement,canvas=document.createElement('canvas');
+            const scale=Math.min(1,1280/Math.max(source.width,source.height));
+            const width=canvas.width=2*Math.round(source.width*scale/2);
+            const height=2*Math.round(source.height*scale/2);
+            const strip=2*Math.round(Math.min(80,width/8));
+            canvas.height=height+strip;
+            const c=canvas.getContext('2d'),chunks=[],planet=STATE.currentPlanet;
+            const start=performance.now();
+            let stream,timer,last=-Infinity;
+            function frame(){
+                const now=performance.now();
+                if(now-last<1000/30-1)return;
+                last=now;
+                const fit=Math.min(width/source.width,height/source.height);
+                c.fillStyle='#061522';c.fillRect(0,0,width,canvas.height);
+                c.drawImage(source,(width-source.width*fit)/2,(height-source.height*fit)/2,source.width*fit,source.height*fit);
+                c.drawImage(trailMap.canvas,0,height,strip,strip);
+                const {x,y,z}=STATE.player.position;
+                const text=(s,row,color)=>{
+                    c.fillStyle=color;
+                    c.fillText(s,strip+8,height+row*strip,width-strip-16);
+                };
+                c.font=`bold ${strip*.21}px monospace`;
+                text(`${planet.name} / ${planet.type} / SEED ${STATE.seed}`,.28,'#7dfaff');
+                text(`X ${Math.round(x)}  Z ${Math.round(z)}  ELEV ${Math.round(y-1)}m`,.58,'#e0f6ff');
+                text(`${Math.round(walked)}m WALKED  /  ${((now-start)/1000).toFixed(1)}s`,.87,'#ffcf77');
+            }
+            function release(label){
+                clearTimeout(timer);
+                stream?.getTracks().forEach(track=>track.stop());
+                fieldFilm=null;
+                filmButton.disabled=false;
+                filmButton.setAttribute('aria-pressed','false');
+                filmButton.textContent=label;
+            }
+            try{
+                stream=canvas.captureStream(24);
+                const recorder=new MediaRecorder(stream,{mimeType:filmType});
+                function stop(){
+                    if(recorder.state==='inactive')return;
+                    filmButton.disabled=true;
+                    recorder.stop();
+                }
+                recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+                recorder.onerror=()=>release('Retry film');
+                recorder.onstop=()=>{
+                    if(fieldFilm?.stop!==stop)return;
+                    release(chunks.length?'Film 30s':'Retry film');
+                    if(!chunks.length)return;
+                    const link=document.createElement('a');
+                    link.download=`field-${STATE.seed}-${planet.name}.${filmType.includes('mp4')?'mp4':'webm'}`;
+                    link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType||filmType}));
+                    link.click();
+                    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+                };
+                recorder.start();
+                fieldFilm={frame,stop};
+                timer=setTimeout(stop,30000);
+                filmButton.setAttribute('aria-pressed','true');
+                filmButton.textContent='Stop & save';
+            }catch{release('Retry film')}
+        };
         document.getElementById('photo-spot').onclick=()=>{
             if(STATE.transitioning||STATE.view!=='SURFACE')return;
             const source=renderer.domElement,photo=document.createElement('canvas');
