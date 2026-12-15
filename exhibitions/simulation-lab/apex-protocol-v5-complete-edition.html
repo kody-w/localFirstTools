@@ -1083,6 +1083,9 @@
         #sprint-splits progress { width:100%; accent-color:#62fff4 }
         #sprint-splits .lost { color:#ffab55 }
         #sprint-splits .lost progress { accent-color:#ffab55 }
+        #sprint-trace { display:block; width:100%; height:min(24vh,190px); margin:8px auto; background:#06101d }
+        #sprint-time { width:100%; accent-color:#62fff4; cursor:ew-resize }
+        #sprint-position { font-size:13px; font-variant-numeric:tabular-nums }
         @media(max-height:510px) {
             #title-screen #brief { display:none }
             #title-screen h1 { font-size:15vh }
@@ -1398,6 +1401,9 @@
             <section id="sprint-result" hidden aria-live="polite">
                 <strong id="sprint-grade"></strong>
                 <div id="sprint-total"></div>
+                <canvas id="sprint-trace" width="880" height="380" aria-label="Your path in cyan and the runner in pink"></canvas>
+                <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
+                <div id="sprint-position"></div>
                 <div id="sprint-splits"></div>
                 <div id="sprint-tip"></div>
             </section>
@@ -7729,6 +7735,7 @@
             .map(([t,x,z,cue])=>({t,p:[x,1.8,z],cue}));
         let chaseTime=0, chaseBest=null, chasePrevious;
         const sprintTimes=new Float64Array(neonEight.length-1);
+        let sprintTrace=[];
         // Intersect the relative motion segment with the 3 m scoring sphere.
         function timeInside(a,b,seconds){
             const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2];
@@ -7760,6 +7767,13 @@
                     from=until;
                 }
                 index++;
+            }
+            if(guestRoute===neonEight && end>start){
+                while(sprintTrace.length<=360 && sprintTrace.length/30<=end){
+                    const t=sprintTrace.length/30;
+                    const p=player.map((v,j)=>chasePrevious[j]+(v-chasePrevious[j])*(t-start)/(end-start));
+                    sprintTrace.push({t,p});
+                }
             }
             chasePrevious=player;
         }
@@ -8269,6 +8283,7 @@
             elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
             chaseTime=0;
             sprintTimes.fill(0);
+            sprintTrace=[];
             if(guestRoute)chasePrevious=state.player.position.toArray();
             track=[];replay=[];
             document.getElementById('lab-live').textContent='';
@@ -8778,9 +8793,44 @@
             showMenu();
         }
 
+        const reviewTime=document.getElementById('sprint-time');
+        function drawSprintTrace(){
+            const canvas=document.getElementById('sprint-trace'),c=canvas.getContext('2d');
+            if(!canvas.clientWidth || !canvas.clientHeight || !sprintTrace.length)return;
+            const t=reviewTime.valueAsNumber;
+            const player=sampleRoute(sprintTrace,t),runner=sampleRoute(neonEight,t);
+            const gap=Math.hypot(...player.map((v,i)=>v-runner[i]));
+            const bounds=[...neonEight,...sprintTrace];
+            const xs=bounds.map(({p})=>p[0]),zs=bounds.map(({p})=>p[2]);
+            const left=Math.min(...xs)-4,top=Math.min(...zs)-4;
+            const w=Math.max(...xs)+4-left,h=Math.max(...zs)+4-top;
+            const scale=Math.min(canvas.clientWidth/w,canvas.clientHeight/h);
+            c.setTransform(1,0,0,1,0,0);
+            c.clearRect(0,0,canvas.width,canvas.height);
+            c.scale(canvas.width/canvas.clientWidth,canvas.height/canvas.clientHeight);
+            c.translate((canvas.clientWidth-w*scale)/2-left*scale,(canvas.clientHeight-h*scale)/2-top*scale);
+            c.scale(scale,scale);
+            for(const [frames,point,color,width] of [[neonEight,runner,'#ff9afa',5],[sprintTrace,player,'#62fff4',2]]){
+                c.strokeStyle=color;c.fillStyle=color;c.lineWidth=width/scale;
+                c.beginPath();
+                for(const {p} of frames)c.lineTo(p[0],p[2]);
+                c.stroke();
+                c.beginPath();c.arc(point[0],point[2],(width+2)/scale,0,2*Math.PI);c.fill();
+            }
+            c.beginPath();c.arc(runner[0],runner[2],3,0,2*Math.PI);
+            c.strokeStyle=gap<=3?'#62fff4':'#ffab55';c.stroke();
+            const text=`${t.toFixed(2)}s · You (cyan) · Runner (pink) · ${gap.toFixed(1)}m apart`;
+            document.getElementById('sprint-position').textContent=text;
+            reviewTime.setAttribute('aria-valuetext',text);
+        }
+        reviewTime.oninput=drawSprintTrace;
+        window.addEventListener('resize',()=>{
+            if(reviewTime.offsetWidth && sprintTrace.length)drawSprintTrace();
+        });
         function finishSprint(percent){
             const splits=document.getElementById('sprint-splits');
             splits.replaceChildren();
+            reviewTime.value=6;
             let worst=.005,tip=percent===100?'Perfect tracking. Every leg was inside 3 m.':'Less than 0.01s lost per leg.';
             sprintTimes.forEach((inside,i)=>{
                 const {t,cue}=neonEight[i],duration=neonEight[i+1].t-t;
@@ -8794,6 +8844,7 @@
                 splits.append(row);
                 if(lost>worst){
                     worst=lost;
+                    reviewTime.value=t+duration/2;
                     tip=`Most time lost: ${lost.toFixed(2)}s on ${cue} at ${t}s.`;
                 }
             });
@@ -8801,6 +8852,7 @@
             document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / 12s in range · Best ${chaseBest}%`;
             document.getElementById('sprint-tip').textContent=tip;
             gameOver();
+            drawSprintTrace();
         }
 
         function gameOver() {
