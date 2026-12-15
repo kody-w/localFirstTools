@@ -58,6 +58,7 @@
         #totality-map { position:static; display:block; width:min(100%,640px); height:auto; margin:10px auto;
             cursor:crosshair; pointer-events:auto; touch-action:manipulation }
         #totality-info { display:block; color:#bee2f3 }
+        #site-bars { position:static; display:block; width:min(100%,640px); height:auto; margin:8px auto }
         #shadow-track { position:static; display:block; width:min(100%,640px); height:auto; margin:8px auto; cursor:crosshair; touch-action:none }
         #elapsed-time {
             margin-top: 10px;
@@ -1025,6 +1026,12 @@
                 <button id="shadow-play" class="secondary">Follow shadow</button>
                 <button id="shadow-layer" class="secondary" aria-pressed="false">Show moving shadow</button>
                 <button id="totality-longest" class="secondary">Longest sampled totality</button>
+                <button id="pin-totality" class="secondary" aria-pressed="false">Pin site to compare</button>
+                <div id="site-pair" hidden>
+                    <canvas id="site-bars" width="640" height="130" aria-label="Pinned and selected totality windows"></canvas>
+                    <output id="site-difference"></output>
+                    <button class="secondary" id="swap-totality">Swap sites</button>
+                </div>
             </div>
             <canvas id="eclipse-disc" width="400" height="240" hidden aria-label="Apparent stellar disc behind the parent planet"></canvas>
             <span id="eclipse-label"></span>
@@ -2128,6 +2135,59 @@
             }
             const graph=document.getElementById('shadow-track'),g=graph.getContext('2d');
             const final=track.length-1;
+            const pin=document.getElementById('pin-totality'),pair=document.getElementById('site-pair');
+            const swap=document.getElementById('swap-totality');
+            const bars=document.getElementById('site-bars').getContext('2d');
+            let pinned=null;
+            function siteWindow(){
+                const normal=surfaceNormal((x+.5)/256,(y+.5)/128);
+                const range=eclipseInterval(normal,track[cursor].offset,'Total');
+                return {x,y,cursor,range,duration:range?range.end.time-range.start.time:0};
+            }
+            function compareSites(){
+                pin.setAttribute('aria-pressed',String(!!pinned));
+                pair.hidden=!pinned;
+                pin.disabled=!pinned&&!counts[y*256+x];
+                pin.textContent=pinned?'Unpin site':pin.disabled?'Select a site with totality':'Pin site to compare';
+                if(!pinned)return;
+                const other=siteWindow();
+                const same=x===pinned.x&&y===pinned.y;
+                swap.disabled=same||!other.range;
+                const times=[pinned,other].filter(s=>s.range);
+                const low=Math.min(first*step,...times.map(s=>s.range.start.time));
+                const high=Math.max(last*step,...times.map(s=>s.range.end.time));
+                const px=t=>12+616*(t-low)/Math.max(1e-9,high-low);
+                const years=t=>Math.round(t*1e6).toLocaleString()+' yr';
+                bars.fillStyle='#09182d';bars.fillRect(0,0,640,130);
+                bars.font='bold 20px monospace';
+                for(const [i,site] of [pinned,other].entries()){
+                    const top=60*i;
+                    bars.fillStyle='#263b59';bars.fillRect(12,top+35,616,14);
+                    bars.fillStyle=i?'#78eed3':'#ffd475';
+                    bars.fillText(`${i?'Selected':'Pinned'} ${site.x},${site.y} · ${site.range?years(site.duration):'No totality sampled'}`,12,top+26,616);
+                    if(site.range)bars.fillRect(px(site.range.start.time),top+35,px(site.range.end.time)-px(site.range.start.time),14);
+                }
+                const delta=other.duration-pinned.duration;
+                const common=other.range?Math.max(0,Math.min(pinned.range.end.time,other.range.end.time)-
+                    Math.max(pinned.range.start.time,other.range.start.time)):0;
+                const clipped=times.some(s=>s.range.start.clipped||s.range.end.clipped);
+                document.getElementById('site-difference').textContent=same?'Pick another site on the map or follow the shadow.':
+                    !other.range?'No totality sampled at the selection. Try a brighter site on the duration map.':
+                    `Shared totality: ${years(common)} · ${Math.abs(delta)<.0000005?'Same duration':`${years(Math.abs(delta))} ${delta>0?'longer':'shorter'} at selection`}`+
+                    (clipped?' · Within forecast only':'');
+                c.strokeStyle='#ffd475';c.lineWidth=1;c.strokeRect(pinned.x-4.5,pinned.y-4.5,10,10);
+            }
+            pin.onclick=()=>{
+                stopChase();
+                const site=siteWindow();
+                pinned=pinned||!site.range?null:site;
+                select(x,y,false);
+            };
+            swap.onclick=()=>{
+                const old=pinned;
+                pinned=siteWindow();
+                select(old.x,old.y,true,old.cursor);
+            };
             let moving=false,started=false;
             const movingImage=c.createImageData(256,128);
             shadowPlay.disabled=final===0;
@@ -2198,6 +2258,7 @@
                 totalityInfo.textContent=`${legend} · Site ${x},${y}: `+
                     (count?`~${Math.round(count*step*1e6).toLocaleString()} years`:'No totality sampled')+
                     ` · ${(step*1e6).toLocaleString()}-year samples`;
+                compareSites();
             }
             totalitySurvey.hidden=false;
             function chase(index){
