@@ -455,6 +455,9 @@
             <button class="menuButton" onclick="startGame('squad')">Squad Mode</button>
             <button class="menuButton" id="trial" onclick="startGame('trial')">Sky Circuit · Time trial</button>
             <button class="menuButton" id="island-flight" onclick="startGame('flight')">Cloud Run · Fly 5 islands</button>
+            <button id="open-ghost" class="menuButton">Race ghost JSON</button>
+            <input id="ghost-file" type="file" accept=".json,application/json" hidden>
+            <p id="ghost-note" role="status"></p>
             <button id="customize" class="menuButton" onclick="showCustomization()">Flight suit</button>
             <p id="controlHint" aria-live="polite">WASD move · Space jump · B emotes<br>Or connect a controller and press A</p>
         </div>
@@ -651,6 +654,7 @@
                 }
                 if (pressed[0]) {
                     if (options[index].id === 'customize') showCustomization();
+                    else if(options[index].id==='open-ghost')options[index].click();
                     else startGame(['solo','duo','squad','trial','flight'][index], true);
                 }
                 return;
@@ -790,10 +794,10 @@
             }
             return gates;
         }
-        const courseCode=location.hash.startsWith('#course=')?location.hash.slice(8).toLowerCase():null;
-        const guestCircuit=courseCode===null?null:apexCircuit(courseCode);
-        const route = guestCircuit || [[0,-10],[0,-38],[8,-38],[8,26],[-8,26],[-8,-10]];
-        const chartRadius=Math.max(42,...route.flat().map(Math.abs));
+        let courseCode=location.hash.startsWith('#course=')?location.hash.slice(8).toLowerCase():null;
+        let guestCircuit=courseCode===null?null:apexCircuit(courseCode);
+        let route = guestCircuit || [[0,-10],[0,-38],[8,-38],[8,26],[-8,26],[-8,-10]];
+        let chartRadius=Math.max(42,...route.flat().map(Math.abs));
         const lapKey = 'sky-realms:circuit:v1';
         const chart = document.getElementById('minimap').getContext('2d');
         const split = document.getElementById('circuit');
@@ -1109,6 +1113,7 @@
             scene.add(trees);
         }
 
+        let clearCircuitLane;
         function createWorld() {
             guide = new THREE.InstancedMesh(new THREE.BoxGeometry(.16,.02,.88),new THREE.MeshBasicMaterial(),48);
             guide.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1173,11 +1178,11 @@
             windows.wrapS = windows.wrapT = THREE.RepeatWrapping;
             windows.anisotropy = deck.anisotropy;
             const buildingMaterial = new THREE.MeshLambertMaterial({map:windows});
-            const fittings = [];
+            const fittings = [],towers=[];
             for (let i = 0; i < 20; i++) {
                 const height = 12 + (i*7%13)*3;
                 const width = 12 + i*3%9, depth = 12 + i*5%7;
-                const x = (i%2 ? 1 : -1)*(guestCircuit?83:27 + i*17%41);
+                const x = (i%2 ? 1 : -1)*(27 + i*17%41);
                 const z = Math.floor(i/2)*20-90;
                 const buildingGeometry = new THREE.BoxGeometry(width,height,depth);
                 const uv = buildingGeometry.attributes.uv;
@@ -1190,6 +1195,7 @@
                 building.castShadow = true;
                 building.receiveShadow = true;
                 scene.add(building);
+                towers.push({building,first:fittings.length});
                 obstacles.push(building);
                 const top = height+2, signal = i%2 ? 0xffad56 : 0x67fff9;
                 for (const a of [-1,1]) for (const b of [-1,1]) {
@@ -1213,6 +1219,19 @@
                 skyline.setColorAt(i,new THREE.Color(color));
             });
             scene.add(skyline);
+            clearCircuitLane=()=>{
+                towers.forEach(({building,first},index)=>{
+                    const x=building.position.x;
+                    building.position.x=Math.sign(x)*83;
+                    const end=towers[index+1]?.first??fittings.length;
+                    for(let i=first;i<end;i++){
+                        skyline.getMatrixAt(i,matrix);
+                        matrix.elements[12]+=building.position.x-x;
+                        skyline.setMatrixAt(i,matrix);
+                    }
+                });
+                skyline.instanceMatrix.needsUpdate=true;
+            };
 
             // Create storm wall
             const stormGeometry = new THREE.CylinderGeometry(stormRadius, stormRadius, 200, 32, 1, true);
@@ -1531,6 +1550,46 @@
         const lapNote=document.getElementById('lap-note');
         const raceRival=document.getElementById('race-rival');
         let lapRead=0;
+        const ghostFile=document.getElementById('ghost-file');
+        document.getElementById('open-ghost').onclick=()=>ghostFile.click();
+        async function readGhost(file){
+            if(file.size>256*1024)return null;
+            try{
+                const data=JSON.parse(await file.text());
+                const flight=data?.format==='cloud-run-v1';
+                const layout=data?.format==='sky-layout-v1'&&typeof data.course==='string'?apexCircuit(data.course):null;
+                if(!flight&&!layout&&data?.format!=='sky-circuit-v1')return null;
+                if(!validLap(data,layout?layout.length-1:5)||data.points.length<2||data.points.at(-1)[0]!==data.time||
+                    (layout&&!data.points.every(([,x,z,y])=>y>=3&&y<=7))||
+                    (flight&&!validFlightPoints(data.points)))return null;
+                return data;
+            }catch{return null}
+        }
+        ghostFile.onchange=async()=>{
+            const [file]=ghostFile.files;
+            ghostFile.value='';
+            if(!file)return;
+            const read=++lapRead;
+            const data=await readGhost(file);
+            if(read!==lapRead||gameState!=='menu'||!hangar.hidden)return;
+            if(!data){
+                document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB.';
+                return;
+            }
+            if(data.format==='sky-layout-v1'){
+                courseCode=data.course;
+                guestCircuit=route=apexCircuit(courseCode);
+                chartRadius=Math.max(42,...route.flat().map(Math.abs));
+                best=Infinity;
+                recordLap=null;
+            }
+            rival=data;
+            startGame(data.format==='cloud-run-v1'?'flight':'trial',true);
+            pauseSky();
+            document.getElementById('pause-title').textContent=guestCircuit?'Apex Circuit':islandFlight?'Cloud Run':'Sky Circuit';
+            document.getElementById('sky-progress').textContent=`Rival · ${data.time.toFixed(2)}s · ${data.splits.length+1} legs`;
+            document.getElementById('resume-sky').textContent='Start race';
+        };
         function updateLapActions(){
             document.getElementById('export-lap').disabled=islandFlight?!flightGhost:!recordLap?.points.length;
             document.getElementById('apex-lap').hidden=islandFlight;
@@ -1570,17 +1629,10 @@
             const read=++lapRead;
             pendingRival=null;
             raceRival.hidden=true;
-            let data;
-            if(file.size<=256*1024){
-                try {data=JSON.parse(await file.text())} catch {}
-            }
+            const data=await readGhost(file);
             if(read!==lapRead || !skyBreak.open)return;
             const format=islandFlight?'cloud-run-v1':guestCircuit?'sky-layout-v1':'sky-circuit-v1';
-            if(data?.format!==format || (guestCircuit&&data.course!==courseCode) ||
-                !validLap(data,guestCircuit?route.length-1:5) ||
-                data.points.length<2 || data.points.at(-1)[0]!==data.time ||
-                (guestCircuit&&!data.points.every(([,x,z,y])=>y>=3&&y<=7)) ||
-                (islandFlight && !validFlightPoints(data.points))){
+            if(data?.format!==format || (guestCircuit&&data.course!==courseCode)){
                 lapNote.textContent=guestCircuit?'Choose a ghost for this Apex layout under 256 KB. No change made.':
                     `Choose a complete ${islandFlight?'Cloud Run':'Sky Circuit'} ghost under 256 KB. No change made.`;
                 return;
@@ -2134,6 +2186,7 @@
             lastTime = performance.now();
             pausedDuration += lastTime - pauseAt;
             skyBreak.close();
+            document.getElementById('resume-sky').textContent='Resume';
             gameState = 'playing';
             if (restoreMouse) lockMouse();
         }
@@ -2160,7 +2213,10 @@
                     resetFlight();
                     addChatMessage('Cloud Run','Fly through five gold rings and return to Skyport. Altitude is automatic.');
                 }else{
-                    if(guestCircuit)gate.scale.set(.55,1,.55);
+                    if(guestCircuit){
+                        gate.scale.set(.55,1,.55);
+                        clearCircuitLane();
+                    }
                     resetLap();
                     addChatMessage('Sky Circuit',guestCircuit?'Apex layout: run each turn, then return to gold. No timed waits. Session records only.':'Enter the gold ring. No storm or traffic. Pause to restart.');
                 }
