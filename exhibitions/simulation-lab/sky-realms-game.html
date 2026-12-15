@@ -767,13 +767,14 @@
 
         let pacePilot;
         function updatePace(seconds) {
-            const points = (rival || recordLap)?.points;
-            if (started === null || !points?.length || seconds > points[points.length-1][0]) {
+            const points = islandFlight ? flightGhost : (rival || recordLap)?.points;
+            if ((islandFlight ? !seconds : started === null) || !points?.length || seconds > points[points.length-1][0]) {
                 if (pacePilot) pacePilot.visible = false;
                 return;
             }
             if (!pacePilot) {
                 pacePilot = flightSuit(0xff76e2,0xffd3fa);
+                if(islandFlight)flightPose(pacePilot);
                 const glow = new THREE.MeshBasicMaterial({color:0xff90ea,transparent:true,depthWrite:false});
                 for (const part of pacePilot.children) {
                     part.material = glow;
@@ -790,14 +791,14 @@
             pacePilot.visible = true;
             pacePilot.position.set(px,py,pz);
             if (bx!==x || bz!==z) pacePilot.rotation.y = Math.atan2(x-bx,z-bz);
-            stride(pacePilot,distance,py>3.05);
+            if(!islandFlight)stride(pacePilot,distance,py>3.05);
             pacePilot.children[0].material.opacity = Math.min(.58,player.position.distanceTo(pacePilot.position)*.22);
         }
 
         function drawPace() {
             if (!pacePilot?.visible) return;
             chart.beginPath();
-            chart.arc(pacePilot.position.x,pacePilot.position.z,2.6,0,2*Math.PI);
+            chart.arc(pacePilot.position.x,pacePilot.position.z,islandFlight?18:2.6,0,2*Math.PI);
             chart.strokeStyle = '#ff98ed';
             chart.stroke();
         }
@@ -1488,15 +1489,39 @@
         const flightPath=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
         const flightKey='sky-realms:cloud-run:v1';
         let bestFlight=null,flightSplits=[];
+        let flightGhost=null,flightTrack=[],trackInterval=.05;
         try {
             const saved=JSON.parse(localStorage.getItem(flightKey));
             if(Array.isArray(saved) && saved.length===flightPath.length &&
                 saved.every((t,i)=>Number.isFinite(t) && t>(saved[i-1]??0)))bestFlight=saved;
+            const points=JSON.parse(localStorage.getItem(flightKey+':replay'));
+            if(bestFlight && Array.isArray(points) && points.length>=2 &&
+                validLap({time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points}) &&
+                points.every(p=>p.length===4) && points.at(-1)[0]===bestFlight.at(-1))flightGhost=points;
         } catch {}
+        function flightPose(pilot){
+            pilot.limbs.forEach(({arm,leg},i)=>{
+                arm.rotation.z=(i?1:-1)*1.35;
+                leg.rotation.x=-.75;
+            });
+        }
+        function recordFlight(time,p,gateCrossing=false){
+            if(!gateCrossing && time-flightTrack.at(-1)[0]<trackInterval)return;
+            if(gateCrossing && flightTrack.at(-1)[0]>=time)flightTrack.pop();
+            if(flightTrack.length>=1800){
+                flightTrack=flightTrack.filter((_,i)=>i%2===0);
+                trackInterval*=2;
+            }
+            flightTrack.push([time,p.x,p.z,p.y]);
+        }
         let flightIndex=0,flightTime=0,boostLeft=0,boostWait=0;
         function resetFlight(){
             flightIndex=flightTime=boostLeft=boostWait=0;
             flightSplits=[];
+            ghostIndex=0;
+            if(pacePilot)pacePilot.visible=false;
+            flightTrack=[[0,0,0,70]];
+            trackInterval=.05;
             player.position.set(0,70,0);
             player.rotation.set(0,0,0);
             pitch=0;
@@ -1504,10 +1529,7 @@
             gate.material.color.setHex(0xffd66e);
             gate.visible=true;
             guide.count=0;
-            player.limbs.forEach(({arm,leg},i)=>{
-                arm.rotation.z=(i?1:-1)*1.35;
-                leg.rotation.x=-.75;
-            });
+            flightPose(player);
         }
         function updateFlight(dt,pad){
             const p=player.position;
@@ -1550,7 +1572,8 @@
                 (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts');
             if(bestFlight)split.textContent+='\n'+(flightIndex ?
                 `Island ${flightIndex} · ${paceDelta(flightSplits.at(-1)-bestFlight[flightIndex-1])}` :
-                `Best ${bestFlight.at(-1).toFixed(2)}s`);
+                `${flightGhost?'Pink pilot · ':''}Best ${bestFlight.at(-1).toFixed(2)}s`);
+            updatePace(flightTime);
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
@@ -1559,14 +1582,20 @@
                 chart.fillStyle=i===flightIndex?'#ffd66e':i<flightIndex?'#6dfbc5':'#667a93';
                 chart.beginPath();chart.arc(sx,sz,i===flightIndex?16:10,0,2*Math.PI);chart.fill();
             }
+            chart.lineWidth=6;
+            drawPace();
             chart.translate(p.x,p.z);chart.rotate(-yaw);
             chart.fillStyle='white';chart.beginPath();chart.moveTo(0,-14);chart.lineTo(10,10);chart.lineTo(-10,10);chart.fill();
             chart.restore();
             const entry=gateEntry(9,Infinity);
-            if(entry===null)return;
+            if(entry===null){
+                recordFlight(flightTime,p);
+                return;
+            }
             // A boost can expire partway through this frame. Convert distance back to time.
             const travel=entry*(dt+boosted);
             const crossing=flightTime-dt+travel-Math.min(boosted,travel/2);
+            recordFlight(crossing,previousPilot.clone().lerp(p,entry),true);
             flightSplits.push(crossing);
             flightIndex++;
             if(flightIndex===flightPath.length){
@@ -1577,8 +1606,13 @@
                 let result=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
                 if(!bestFlight || flightTime<bestFlight.at(-1)){
                     bestFlight=flightSplits;
+                    flightGhost=flightTrack;
                     result+=' · Personal best';
-                    try { localStorage.setItem(flightKey,JSON.stringify(bestFlight)); }
+                    try {
+                        localStorage.setItem(flightKey,JSON.stringify(bestFlight));
+                        try { localStorage.setItem(flightKey+':replay',JSON.stringify(flightGhost)); }
+                        catch { result+=' (ghost session only)'; }
+                    }
                     catch { result+=' (session only)'; }
                 }else result+=` · Best ${bestFlight.at(-1).toFixed(2)}s`;
                 document.getElementById('sky-progress').textContent=result;
