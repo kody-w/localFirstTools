@@ -379,6 +379,32 @@
             background: rgba(255,255,255,0.2);
             transform: scale(1.1);
         }
+        #thumbs { display:none }
+        @media (pointer:coarse) {
+            #thumbs { display:block }
+            #thumbs button {
+                position:absolute; bottom:76px; background:#071a30ac; color:white;
+                border:1px solid #9becec; border-radius:50%; touch-action:none;
+                user-select:none; -webkit-user-select:none; font:600 13px system-ui;
+                width:clamp(90px,27vw,120px); aspect-ratio:1;
+            }
+            #move-pad { left:14px }
+            #look-pad { right:14px }
+            #thumbs i {
+                position:absolute; inset:31%; border:2px solid #9bf9ed;
+                background:#96ffe825; border-radius:50%; pointer-events:none
+            }
+            #thumbs #jump-pad { width:58px; left:50%; transform:translateX(-50%); bottom:97px }
+            #thumbs #chat-toggle { width:60px; height:38px; left:10px; bottom:14px; border-radius:12px }
+            #hud #chatContainer { display:none!important; left:10px; bottom:62px; width:min(300px,92vw); z-index:2 }
+            #hud #chatContainer.open { display:block!important }
+            #hud #inventory { margin:0; bottom:31px; gap:3px }
+            #hud .inventorySlot { width:30px; height:30px; font-size:15px }
+            #hud #healthBar,#hud #shieldBar { width:36vw; height:6px; bottom:10px }
+            #hud #shieldBar { bottom:19px }
+            #hud #ammoDisplay { font-size:13px; bottom:20px; right:8px }
+            #minimap { max-width:100px }
+        }
     </style>
 </head>
 <body>
@@ -418,6 +444,12 @@
         <div id="hud">
             <canvas id="minimap" width="360" height="360" aria-label="Sky circuit route, north up"></canvas>
             <div id="circuit"></div>
+            <div id="thumbs">
+                <button id="move-pad">Move<i></i></button>
+                <button id="look-pad">Look<i></i></button>
+                <button id="jump-pad">Jump</button>
+                <button id="chat-toggle" aria-expanded="false">Chat</button>
+            </div>
             <div id="playerCount">Players: 100</div>
             <div id="killCount">Eliminations: 0</div>
             
@@ -1068,6 +1100,51 @@
             try { document.body.requestPointerLock?.()?.catch(() => {}); } catch {}
         }
 
+        function thumbControl(id) {
+            const button = document.getElementById(id);
+            const knob = button.querySelector('i');
+            const axis = {x:0,z:0};
+            let pointer = null;
+            function release() {
+                pointer = null;
+                axis.x = axis.z = 0;
+                knob.style.transform = '';
+            }
+            function steer(e) {
+                if (e.pointerId !== pointer) return;
+                const box = button.getBoundingClientRect();
+                const dx = e.clientX-box.left-box.width/2, dz = e.clientY-box.top-box.height/2;
+                const radius = box.width*.32;
+                const length = Math.max(radius,Math.hypot(dx,dz));
+                axis.x = Math.abs(dx)<4 ? 0 : dx/length;
+                axis.z = Math.abs(dz)<4 ? 0 : dz/length;
+                knob.style.transform = `translate(${axis.x*radius}px,${axis.z*radius}px)`;
+            }
+            button.onpointerdown = e=>{
+                if (pointer!==null) return;
+                pointer = e.pointerId;
+                button.setPointerCapture(pointer);
+                steer(e);
+            };
+            button.onpointermove = steer;
+            button.onpointerup = button.onpointercancel = button.onlostpointercapture = e=>{
+                if (pointer === e.pointerId) release();
+            };
+            window.addEventListener('blur', release);
+            window.addEventListener('resize', release);
+            document.addEventListener('visibilitychange', release);
+            return axis;
+        }
+        const movePad = thumbControl('move-pad'), lookPad = thumbControl('look-pad');
+        let jumpTap = false;
+        document.getElementById('jump-pad').onclick = ()=>{jumpTap=true};
+        document.getElementById('chat-toggle').onclick = event=>{
+            const open = document.getElementById('chatContainer').classList.toggle('open');
+            event.currentTarget.setAttribute('aria-expanded',String(open));
+            if (open) chatInput.focus();
+            else chatInput.blur();
+        };
+
         function startGame(mode, controller = false) {
             if (gameState !== 'menu') return;
             gameState = 'playing';
@@ -1076,7 +1153,7 @@
             document.getElementById('crosshair').style.display = 'block';
             document.getElementById('chatContainer').style.display = 'block';
             
-            if (!controller) lockMouse();
+            if (!controller && !matchMedia('(pointer:coarse)').matches) lockMouse();
             else addChatMessage('Controls', document.getElementById('controlHint').textContent);
         }
 
@@ -1161,7 +1238,9 @@
             const jumpPower = 15;
             
             // Movement
-            const moveVector = new THREE.Vector3(pad?.x || 0, 0, pad?.z || 0);
+            player.rotation.y -= lookPad.x * deltaTime * 3;
+            pitch = THREE.MathUtils.clamp(pitch - lookPad.z * deltaTime * 2, -.65, .85);
+            const moveVector = new THREE.Vector3((pad?.x || 0)+movePad.x, 0, (pad?.z || 0)+movePad.z);
             
             if (keys['w']) moveVector.z -= 1;
             if (keys['s']) moveVector.z += 1;
@@ -1175,11 +1254,12 @@
             player.position.add(moveVector);
             
             // Jumping
-            if ((keys[' '] || pad?.jump) && player.onGround) {
+            if ((keys[' '] || pad?.jump || jumpTap) && player.onGround) {
                 player.velocity.y = jumpPower;
                 player.onGround = false;
             }
             
+            jumpTap = false;
             // Gravity
             player.velocity.y -= 30 * deltaTime;
             player.position.y += player.velocity.y * deltaTime;
