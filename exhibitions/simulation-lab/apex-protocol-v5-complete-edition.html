@@ -1294,7 +1294,11 @@
                     <button type="button" id="lab-out" disabled>Loop to here</button>
                     <button type="button" id="lab-reset-loop" disabled>Clear loop</button>
                     <div id="lab-segment" role="status"></div>
+                    <button type="button" id="lab-save-route">Export route</button>
+                    <button type="button" id="lab-local-route" hidden>Return to saved route</button>
                 </div>
+                <button type="button" id="lab-open-route">Preview route file</button>
+                <input hidden type="file" id="lab-route-file" accept=".json,application/json">
                 <button type="button" id="lab-undo">Undo</button>
                 <button type="button" id="lab-redo">Redo</button>
                 <button type="button" id="lab-export">Export deck</button>
@@ -7725,6 +7729,7 @@
             stopRoute();
             loopStart=start;
             loopEnd=end;
+            document.getElementById('lab-save-route').textContent=end===null?'Export route':'Export loop';
             loopReset.disabled=start===null;
             loopOut.disabled=start===null;
             const label=document.getElementById('lab-segment');
@@ -7782,12 +7787,16 @@
         const voteToggle=document.getElementById('lab-vote');
         let previewRoute=[], previewName='';
         function refreshRoute(){
-            setSegment(null);
             const practiceRoute=mapToggle.checked || voteToggle.checked;
             const saved=readLab(practiceRoute?'stormline_practice_route':'stormline_route');
             const frames=saved ?? readLab('apex_ghost_run');
+            showRoute(frames,!saved?'V2':practiceRoute?'Practice':'Standard');
+        }
+        function showRoute(frames,name){
+            setSegment(null);
             previewRoute=validRoute(frames)?frames:[];
-            previewName=!saved?'V2':practiceRoute?'Practice':'Standard';
+            previewName=name;
+            document.getElementById('lab-local-route').hidden=name!=='File';
             document.getElementById('lab-route').hidden=!previewRoute.length;
             if(previewRoute.length){
                 routeLengths=[0];
@@ -7944,14 +7953,54 @@
             if(!validDeck(items))return drawDeck('Invalid deck. Draft unchanged.');
             changeDeck(items.map(({type,x,z})=>({type,x,z})));
         };
-        document.getElementById('lab-export').onclick=()=>{
-            const items=draft.map(({type,x,z})=>({type,x,z}));
-            const blob=new Blob([JSON.stringify({format:'stormline-deck-v1',items})],{type:'application/json'});
+        function downloadLab(name,data){
+            const blob=new Blob([JSON.stringify(data)],{type:'application/json'});
             const link=document.createElement('a');
             link.href=URL.createObjectURL(blob);
-            link.download='stormline-deck.json';
+            link.download=name;
             link.click();
             setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+        }
+        document.getElementById('lab-export').onclick=()=>{
+            const items=draft.map(({type,x,z})=>({type,x,z}));
+            downloadLab('stormline-deck.json',{format:'stormline-deck-v1',items});
+        };
+        document.getElementById('lab-save-route').onclick=()=>{
+            if(!previewRoute.length)return;
+            const first=previewRoute[0].t;
+            const start=loopEnd===null?first:first+loopStart;
+            const end=loopEnd===null?previewRoute.at(-1).t:first+loopEnd;
+            function sample(t){
+                const i=previewRoute.findIndex(frame=>frame.t>=t);
+                const b=previewRoute[i] || previewRoute.at(-1);
+                if(i<=0 || b.t===t)return b.p;
+                const a=previewRoute[i-1];
+                return a.p.map((v,j)=>v+(b.p[j]-v)*(t-a.t)/(b.t-a.t));
+            }
+            const frames=[{t:0,p:sample(start)}];
+            for(const {t,p} of previewRoute)if(t>start && t<end)frames.push({t:t-start,p});
+            frames.push({t:end-start,p:sample(end)});
+            downloadLab('stormline-route.json',{format:'stormline-route-v1',frames});
+        };
+        const routeFile=document.getElementById('lab-route-file');
+        document.getElementById('lab-open-route').onclick=()=>routeFile.click();
+        document.getElementById('lab-local-route').onclick=()=>{refreshRoute();drawDeck()};
+        routeFile.onchange=async()=>{
+            const [file]=routeFile.files;
+            routeFile.value='';
+            if(!file)return;
+            const before=previewRoute;
+            let data;
+            if(file.size<=512*1024){
+                try {data=JSON.parse(await file.text())} catch {}
+            }
+            if(!lab.open || before!==previewRoute)return;
+            const frames=Array.isArray(data)?data:data?.format==='stormline-route-v1'?data.frames:null;
+            if(!validRoute(frames) || !Number.isFinite(frames.at(-1).t-frames[0].t)){
+                return drawDeck('Invalid route or larger than 512 KB. Preview unchanged.');
+            }
+            showRoute(frames,'File');
+            drawDeck('Preview only. Saved runs and deck unchanged.');
         };
         document.getElementById('lab-legacy').onclick=()=>{
             const old=readLab('apex_custom_map');
