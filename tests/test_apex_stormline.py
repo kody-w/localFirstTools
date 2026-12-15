@@ -1,0 +1,77 @@
+import subprocess
+from pathlib import Path
+
+
+PAGE = Path(__file__).resolve().parents[1] / 'exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html'
+
+
+def test_arena_lab_legacy_and_practice_isolation():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync(0, 'utf8');
+const section = (start,end) => html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+const data = new Map([['apex_ghost_run','[{"t":40,"p":[1,2,3]},{"t":42,"p":[3,2,1]}]']]);
+const localStorage = {getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};
+const document = {getElementById:()=>({})};
+const state = {player:{position:{toArray:()=>[3,2,1]}}};
+require('node:vm').runInThisContext(
+  section('const colors={wall:', 'function drawDeck(') +
+  section('function finishLab()', 'function updateMinimap()') + `
+  assert.equal(saveSlot(),'apex_save');
+  assert(validDeck([{type:'wall',x:8,z:4}]));
+  assert(!validDeck([{type:'wall',x:99,z:4}]));
+  assert(!validDeck([{type:'constructor',x:1,z:2}]));
+  replay=readLab('apex_ghost_run');
+  assert(validRoute(replay));
+  assert(!validRoute([replay[0],replay[0]]));
+  setup={map:true,ghost:true,vote:true,items:[]};
+  assert.notEqual(saveSlot(),'apex_save');
+  echo={position:{fromArray(p){this.x=p[0];this.y=p[1]}}};
+  updateLab(1);
+  assert.equal(echo.position.x,2);
+  for(let i=0;i<300;i++)updateLab(.05);
+  assert(!echo.visible);
+  assert(modifier>=0 && modifier<3);
+  finishLab();
+  assert(validRoute(readLab('stormline_practice_route')));
+  assert.equal(readLab('apex_ghost_run')[0].t,40);
+  assert(!data.has('stormline_route'));
+`);
+"""], input=PAGE.read_text(), text=True, check=True)
+
+
+def test_wave_clock_and_relay():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync(0, 'utf8');
+const section = (start,end) => html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+const state = {wave:2,score:0,enemies:[],player:{position:{x:0,z:0},shields:5,maxShields:120}};
+let upgrades=0, hold=0, cooldown=1;
+const relay={visible:true,position:{x:0,z:0},children:[null,{position:{}}]};
+const reducedMotion=true, document={getElementById:()=>({style:{}})};
+const updateHealth=()=>{}, updateScore=()=>{}, showUpgradeScreen=()=>upgrades++;
+require('node:vm').runInThisContext(
+  section('const waveEvents=', 'function spawnSquad(') +
+  section('function updateRelay(', '// ═') + `
+  scheduleWaveEvent(()=>scheduleWaveEvent(()=>state.enemies.push({}),500),3000);
+  advanceWave(2);
+  advanceWave(1);
+  advanceWave(.5);
+  assert.equal(upgrades,0);
+  assert.equal(state.enemies.length,1);
+  state.enemies.pop();
+  advanceWave(1.5);
+  assert.equal(upgrades,1);
+  updateRelay(2);
+  state.player.position.x=5;
+  updateRelay(.1);
+  state.player.position.x=0;
+  updateRelay(1);
+  assert.equal(state.score,0);
+  updateRelay(2);
+  updateRelay(3);
+  assert.equal(state.score,500);
+  assert.equal(state.player.shields,120);
+  assert.equal(cooldown,0);
+`);
+"""], input=PAGE.read_text(), text=True, check=True)
