@@ -1488,6 +1488,10 @@
         }
 
         .qr-modal-content {
+            max-height: 90dvh;
+            overflow-y: auto;
+            box-sizing: border-box;
+            touch-action: pan-y;
             background: rgba(20, 20, 40, 0.95);
             border: 2px solid rgba(255, 255, 255, 0.2);
             border-radius: 20px;
@@ -1546,7 +1550,8 @@
 
         #qr-code-container canvas,
         #qr-code-container img {
-            border-radius: 10px;
+            width: min(100%, 260px);
+            image-rendering: pixelated;
         }
 
         .qr-url {
@@ -2152,7 +2157,7 @@
     <div class="loading" id="loading">Initializing nexus...</div>
 
     <!-- QR Code Share Button -->
-    <div class="share-button" id="share-button">
+    <div class="share-button" id="share-button" role="button" tabindex="0" aria-label="Share viewpoint or room">
         <svg class="share-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M4 12v8a2 2 0 002 2h12a2 2 0 002-2v-8"></path>
             <polyline points="16 6 12 2 8 6"></polyline>
@@ -2161,10 +2166,11 @@
     </div>
 
     <!-- QR Code Modal -->
-    <div class="qr-modal" id="qr-modal">
+    <div class="qr-modal" id="qr-modal" role="dialog" aria-label="Share this world">
         <div class="qr-modal-content">
-            <button class="qr-close" id="qr-close">&times;</button>
-            <h3>Share This World</h3>
+            <button class="qr-close" id="qr-close" aria-label="Close">&times;</button>
+            <h3>Share a viewpoint</h3>
+            <label><input id="include-room" type="checkbox"> Invite to live room</label>
             <div class="multiplayer-info" id="multiplayer-info" style="display:none;">
                 🌐 Multiplayer Session Active - Others who scan this code will join your world!
             </div>
@@ -2177,6 +2183,481 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
     <script>
+        // ===== EMBEDDED QR CODE LIBRARY (qrcodegen) =====
+        /*
+         * Adapted from the QR Code generator library by Project Nayuki.
+         * https://www.nayuki.io/page/qr-code-generator-library
+         *
+         * Copyright (c) Project Nayuki. (MIT License)
+         *
+         * Permission is hereby granted, free of charge, to any person obtaining a copy of
+         * this software and associated documentation files (the "Software"), to deal in
+         * the Software without restriction, including without limitation the rights to
+         * use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+         * the Software, and to permit persons to whom the Software is furnished to do so,
+         * subject to the following conditions:
+         * - The above copyright notice and this permission notice shall be included in
+         *   all copies or substantial portions of the Software.
+         * - The Software is provided "as is", without warranty of any kind, express or
+         *   implied, including but not limited to the warranties of merchantability,
+         *   fitness for a particular purpose and noninfringement. In no event shall the
+         *   authors or copyright holders be liable for any claim, damages or other
+         *   liability, whether in an action of contract, tort or otherwise, arising from,
+         *   out of or in connection with the Software or the use or other dealings in the
+         *   Software.
+         */
+        var qrcodegen = (function() {
+            function QrCode(version, errorCorrectionLevel, dataCodewords, mask) {
+                if (!Number.isInteger(version) || version < 1 || version > 40 ||
+                    !Number.isInteger(mask) || mask < -1 || mask > 7)
+                    throw new RangeError('Invalid QR version or mask');
+                this.version = version;
+                this.errorCorrectionLevel = errorCorrectionLevel;
+                this.modules = [];
+                this.isFunction = [];
+                let size = version * 4 + 17;
+                for (let i = 0; i < size; i++) {
+                    this.modules.push([]);
+                    this.isFunction.push([]);
+                    for (let j = 0; j < size; j++) {
+                        this.modules[i].push(false);
+                        this.isFunction[i].push(false);
+                    }
+                }
+                this.drawFunctionPatterns();
+                let allCodewords = this.addEccAndInterleave(dataCodewords);
+                this.drawCodewords(allCodewords);
+                if (mask === -1) {
+                    let minPenalty = Infinity;
+                    for (let i = 0; i < 8; i++) {
+                        this.applyMask(i);
+                        this.drawFormatBits(i);
+                        const penalty = this.getPenaltyScore();
+                        if (penalty < minPenalty) {
+                            mask = i;
+                            minPenalty = penalty;
+                        }
+                        this.applyMask(i);
+                    }
+                }
+                this.mask = mask;
+                this.applyMask(mask);
+                this.drawFormatBits(mask);
+                this.isFunction = null;
+            }
+            QrCode.encodeText = function(text, ecl) {
+                let segs = QrSegment.makeSegments(text);
+                return QrCode.encodeSegments(segs, ecl);
+            };
+            QrCode.encodeSegments = function(segs, ecl, minVersion = 1, maxVersion = 40, mask = -1, boostEcl = true) {
+                if (!Number.isInteger(minVersion) || !Number.isInteger(maxVersion) ||
+                    minVersion < 1 || minVersion > maxVersion || maxVersion > 40 ||
+                    !Number.isInteger(mask) || mask < -1 || mask > 7)
+                    throw new RangeError('Invalid QR encoding parameters');
+                let version, dataUsedBits;
+                for (version = minVersion; ; version++) {
+                    const capacity = QrCode.getNumDataCodewords(version, ecl) * 8;
+                    dataUsedBits = QrSegment.getTotalBits(segs, version);
+                    if (dataUsedBits <= capacity) break;
+                    if (version >= maxVersion) throw new RangeError('Data too long for a QR code');
+                }
+                for (const level of [Ecc.MEDIUM, Ecc.QUARTILE, Ecc.HIGH]) {
+                    if (boostEcl && dataUsedBits <= QrCode.getNumDataCodewords(version, level) * 8)
+                        ecl = level;
+                }
+                const bb = [];
+                for (const seg of segs) {
+                    appendBits(seg.mode.modeBits, 4, bb);
+                    appendBits(seg.numChars, seg.mode.numCharCountBits(version), bb);
+                    for (const bit of seg.data) bb.push(bit);
+                }
+                const capacity = QrCode.getNumDataCodewords(version, ecl) * 8;
+                appendBits(0, Math.min(4, capacity - bb.length), bb);
+                appendBits(0, (8 - bb.length % 8) % 8, bb);
+                for (let pad = 0xEC; bb.length < capacity; pad ^= 0xEC ^ 0x11)
+                    appendBits(pad, 8, bb);
+                const dataCodewords = new Array(bb.length / 8).fill(0);
+                bb.forEach((bit, i) => dataCodewords[i >>> 3] |= bit << (7 - (i & 7)));
+                return new QrCode(version, ecl, dataCodewords, mask);
+            };
+            QrCode.prototype.drawFunctionPatterns = function() {
+                for (let i = 0; i < this.size; i++) {
+                    this.setFunctionModule(6, i, i % 2 == 0);
+                    this.setFunctionModule(i, 6, i % 2 == 0);
+                }
+                this.drawFinderPattern(3, 3);
+                this.drawFinderPattern(this.size - 4, 3);
+                this.drawFinderPattern(3, this.size - 4);
+                const positions = this.getAlignmentPatternPositions();
+                const count = positions.length;
+                for (let i = 0; i < count; i++) {
+                    for (let j = 0; j < count; j++) {
+                        if (!(i === 0 && j === 0 || i === 0 && j === count - 1 || i === count - 1 && j === 0))
+                            this.drawAlignmentPattern(positions[i], positions[j]);
+                    }
+                }
+                // Reserve format/version modules before placing data.
+                this.drawFormatBits(0);
+                this.drawVersion();
+            };
+            QrCode.prototype.getAlignmentPatternPositions = function() {
+                if (this.version === 1) return [];
+                const count = Math.floor(this.version / 7) + 2;
+                const step = this.version === 32 ? 26 :
+                    Math.ceil((this.version * 4 + 4) / (count * 2 - 2)) * 2;
+                const result = [6];
+                for (let pos = this.size - 7; result.length < count; pos -= step)
+                    result.splice(1, 0, pos);
+                return result;
+            };
+            QrCode.prototype.drawAlignmentPattern = function(x, y) {
+                for (let dy = -2; dy <= 2; dy++)
+                    for (let dx = -2; dx <= 2; dx++)
+                        this.setFunctionModule(x + dx, y + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+            };
+            QrCode.prototype.drawVersion = function() {
+                if (this.version < 7) return;
+                let rem = this.version;
+                for (let i = 0; i < 12; i++)
+                    rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+                const bits = this.version << 12 | rem;
+                for (let i = 0; i < 18; i++) {
+                    const color = getBit(bits, i);
+                    const a = this.size - 11 + i % 3, b = Math.floor(i / 3);
+                    this.setFunctionModule(a, b, color);
+                    this.setFunctionModule(b, a, color);
+                }
+            };
+            QrCode.prototype.drawFinderPattern = function(x, y) {
+                for (let dy = -4; dy <= 4; dy++) {
+                    for (let dx = -4; dx <= 4; dx++) {
+                        let dist = Math.max(Math.abs(dx), Math.abs(dy));
+                        let xx = x + dx, yy = y + dy;
+                        if (0 <= xx && xx < this.size && 0 <= yy && yy < this.size)
+                            this.setFunctionModule(xx, yy, dist != 2 && dist != 4);
+                    }
+                }
+            };
+            QrCode.prototype.addEccAndInterleave = function(data) {
+                let ver = this.version;
+                let ecl = this.errorCorrectionLevel;
+                if (data.length !== QrCode.getNumDataCodewords(ver, ecl))
+                    throw new RangeError('Invalid QR data length');
+                let numBlocks = QrCode.NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
+                let blockEccLen = QrCode.ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver];
+                let rawCodewords = Math.floor(QrCode.getNumRawDataModules(ver) / 8);
+                let numShortBlocks = numBlocks - rawCodewords % numBlocks;
+                let shortBlockLen = Math.floor(rawCodewords / numBlocks);
+                let blocks = [];
+                let rsDiv = QrCode.reedSolomonComputeDivisor(blockEccLen);
+                for (let i = 0, k = 0; i < numBlocks; i++) {
+                    let dat = data.slice(k, k + shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1));
+                    k += dat.length;
+                    let ecc = QrCode.reedSolomonComputeRemainder(dat, rsDiv);
+                    if (i < numShortBlocks) dat.push(0);
+                    blocks.push(dat.concat(ecc));
+                }
+                let result = [];
+                for (let i = 0; i < blocks[0].length; i++) {
+                    for (let j = 0; j < blocks.length; j++) {
+                        if (i != shortBlockLen - blockEccLen || j >= numShortBlocks)
+                            result.push(blocks[j][i]);
+                    }
+                }
+                return result;
+            };
+            QrCode.prototype.drawCodewords = function(data) {
+                if (data.length !== Math.floor(QrCode.getNumRawDataModules(this.version) / 8))
+                    throw new RangeError('Invalid QR codeword length');
+                let i = 0;
+                for (let right = this.size - 1; right >= 1; right -= 2) {
+                    if (right == 6) right = 5;
+                    for (let vert = 0; vert < this.size; vert++) {
+                        for (let j = 0; j < 2; j++) {
+                            let x = right - j;
+                            let upward = ((right + 1) & 2) == 0;
+                            let y = upward ? this.size - 1 - vert : vert;
+                            if (!this.isFunction[y][x] && i < data.length * 8) {
+                                this.modules[y][x] = getBit(data[i >>> 3], 7 - (i & 7));
+                                i++;
+                            }
+                        }
+                    }
+                }
+            };
+            QrCode.prototype.applyMask = function(mask) {
+                if (!Number.isInteger(mask) || mask < 0 || mask > 7)
+                    throw new RangeError('Invalid QR mask');
+                let msk = QrCode.MASK_PATTERNS[mask];
+                for (let y = 0; y < this.size; y++) {
+                    for (let x = 0; x < this.size; x++) {
+                        if (!this.isFunction[y][x])
+                            this.modules[y][x] = this.modules[y][x] != msk(x, y);
+                    }
+                }
+            };
+            QrCode.prototype.drawFormatBits = function(mask) {
+                let data = this.errorCorrectionLevel.formatBits << 3 | mask;
+                let rem = data;
+                for (let i = 0; i < 10; i++)
+                    rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+                let bits = (data << 10 | rem) ^ 0x5412;
+                for (let i = 0; i <= 5; i++)
+                    this.setFunctionModule(8, i, getBit(bits, i));
+                this.setFunctionModule(8, 7, getBit(bits, 6));
+                this.setFunctionModule(8, 8, getBit(bits, 7));
+                this.setFunctionModule(7, 8, getBit(bits, 8));
+                for (let i = 9; i < 15; i++)
+                    this.setFunctionModule(14 - i, 8, getBit(bits, i));
+                for (let i = 0; i < 8; i++)
+                    this.setFunctionModule(this.size - 1 - i, 8, getBit(bits, i));
+                for (let i = 8; i < 15; i++)
+                    this.setFunctionModule(8, this.size - 15 + i, getBit(bits, i));
+                this.setFunctionModule(8, this.size - 8, true);
+            };
+            QrCode.prototype.getPenaltyScore = function() {
+                let result = 0;
+                for (let y = 0; y < this.size; y++) {
+                    let runColor = false, runX = 0;
+                    let runHistory = [0,0,0,0,0,0,0];
+                    for (let x = 0; x < this.size; x++) {
+                        if (this.modules[y][x] == runColor) {
+                            runX++;
+                            if (runX == 5) result += QrCode.PENALTY_N1;
+                            else if (runX > 5) result++;
+                        } else {
+                            this.finderPenaltyAddHistory(runX, runHistory);
+                            if (!runColor) result += this.finderPenaltyCountPatterns(runHistory) * QrCode.PENALTY_N3;
+                            runColor = this.modules[y][x];
+                            runX = 1;
+                        }
+                    }
+                    result += this.finderPenaltyTerminateAndCount(runColor, runX, runHistory) * QrCode.PENALTY_N3;
+                }
+                for (let x = 0; x < this.size; x++) {
+                    let runColor = false, runY = 0;
+                    let runHistory = [0,0,0,0,0,0,0];
+                    for (let y = 0; y < this.size; y++) {
+                        if (this.modules[y][x] == runColor) {
+                            runY++;
+                            if (runY == 5) result += QrCode.PENALTY_N1;
+                            else if (runY > 5) result++;
+                        } else {
+                            this.finderPenaltyAddHistory(runY, runHistory);
+                            if (!runColor) result += this.finderPenaltyCountPatterns(runHistory) * QrCode.PENALTY_N3;
+                            runColor = this.modules[y][x];
+                            runY = 1;
+                        }
+                    }
+                    result += this.finderPenaltyTerminateAndCount(runColor, runY, runHistory) * QrCode.PENALTY_N3;
+                }
+                for (let y = 0; y < this.size - 1; y++) {
+                    for (let x = 0; x < this.size - 1; x++) {
+                        let color = this.modules[y][x];
+                        if (color == this.modules[y][x + 1] && color == this.modules[y + 1][x] && color == this.modules[y + 1][x + 1])
+                            result += QrCode.PENALTY_N2;
+                    }
+                }
+                let black = 0;
+                for (let y = 0; y < this.size; y++)
+                    black = this.modules[y].reduce((sum, color) => sum + (color ? 1 : 0), black);
+                let total = this.size * this.size;
+                let k = Math.ceil(Math.abs(black * 20 - total * 10) / total) - 1;
+                result += k * QrCode.PENALTY_N4;
+                return result;
+            };
+            QrCode.prototype.setFunctionModule = function(x, y, isBlack) {
+                this.modules[y][x] = isBlack;
+                this.isFunction[y][x] = true;
+            };
+            QrCode.prototype.finderPenaltyAddHistory = function(currentRunLength, runHistory) {
+                if (runHistory[0] === 0) currentRunLength += this.size;
+                runHistory.pop();
+                runHistory.unshift(currentRunLength);
+            };
+            QrCode.prototype.finderPenaltyTerminateAndCount = function(runColor, runLength, runHistory) {
+                if (runColor) {
+                    this.finderPenaltyAddHistory(runLength, runHistory);
+                    runLength = 0;
+                }
+                runLength += this.size;
+                this.finderPenaltyAddHistory(runLength, runHistory);
+                return this.finderPenaltyCountPatterns(runHistory);
+            };
+            QrCode.prototype.finderPenaltyCountPatterns = function(runHistory) {
+                let n = runHistory[1];
+                let core = n > 0 && runHistory[2] == n && runHistory[3] == n * 3 && runHistory[4] == n && runHistory[5] == n;
+                return (core && runHistory[0] >= n * 4 && runHistory[6] >= n ? 1 : 0) + (core && runHistory[6] >= n * 4 && runHistory[0] >= n ? 1 : 0);
+            };
+            Object.defineProperty(QrCode.prototype, "size", {
+                get: function() { return this.version * 4 + 17; }
+            });
+            QrCode.getNumRawDataModules = function(ver) {
+                if (!Number.isInteger(ver) || ver < 1 || ver > 40)
+                    throw new RangeError('QR version out of range');
+                let result = (16 * ver + 128) * ver + 64;
+                if (ver >= 2) {
+                    let numAlign = Math.floor(ver / 7) + 2;
+                    result -= (25 * numAlign - 10) * numAlign - 55;
+                    if (ver >= 7) result -= 36;
+                }
+                return result;
+            };
+            QrCode.getNumDataCodewords = function(ver, ecl) {
+                return Math.floor(QrCode.getNumRawDataModules(ver) / 8) - QrCode.ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver] * QrCode.NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
+            };
+            QrCode.reedSolomonComputeDivisor = function(degree) {
+                if (degree < 1 || degree > 255)
+                    throw new RangeError('Reed-Solomon degree out of range');
+                let result = [];
+                for (let i = 0; i < degree - 1; i++) result.push(0);
+                result.push(1);
+                let root = 1;
+                for (let i = 0; i < degree; i++) {
+                    for (let j = 0; j < result.length; j++) {
+                        result[j] = QrCode.reedSolomonMultiply(result[j], root);
+                        if (j + 1 < result.length) result[j] ^= result[j + 1];
+                    }
+                    root = QrCode.reedSolomonMultiply(root, 0x02);
+                }
+                return result;
+            };
+            QrCode.reedSolomonComputeRemainder = function(data, divisor) {
+                let result = divisor.map(_ => 0);
+                for (let b of data) {
+                    let factor = b ^ result.shift();
+                    result.push(0);
+                    divisor.forEach((coef, i) => result[i] ^= QrCode.reedSolomonMultiply(coef, factor));
+                }
+                return result;
+            };
+            QrCode.reedSolomonMultiply = function(x, y) {
+                if (x >>> 8 != 0 || y >>> 8 != 0) throw "Byte out of range";
+                let z = 0;
+                for (let i = 7; i >= 0; i--) {
+                    z = (z << 1) ^ ((z >>> 7) * 0x11D);
+                    z ^= ((y >>> i) & 1) * x;
+                }
+                return z;
+            };
+            QrCode.MIN_VERSION = 1;
+            QrCode.MAX_VERSION = 40;
+            QrCode.PENALTY_N1 = 3;
+            QrCode.PENALTY_N2 = 3;
+            QrCode.PENALTY_N3 = 40;
+            QrCode.PENALTY_N4 = 10;
+            QrCode.ECC_CODEWORDS_PER_BLOCK = [[-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],[-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],[-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],[-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]];
+            QrCode.NUM_ERROR_CORRECTION_BLOCKS = [[-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],[-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],[-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],[-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81]];
+            QrCode.MASK_PATTERNS = [
+                (x, y) => (x + y) % 2 == 0,
+                (x, y) => y % 2 == 0,
+                (x, y) => x % 3 == 0,
+                (x, y) => (x + y) % 3 == 0,
+                (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2 == 0,
+                (x, y) => x * y % 2 + x * y % 3 == 0,
+                (x, y) => (x * y % 2 + x * y % 3) % 2 == 0,
+                (x, y) => ((x + y) % 2 + x * y % 3) % 2 == 0,
+            ];
+            function QrSegment(mode, numChars, bitData) {
+                this.mode = mode;
+                this.numChars = numChars;
+                this.data = bitData;
+            }
+            QrSegment.makeSegments = function(text) {
+                if (text == "") return [];
+                if (/^[0-9]+$/.test(text)) return [QrSegment.makeNumeric(text)];
+                if (/^[A-Z0-9 $%*+.\/:-]+$/.test(text)) return [QrSegment.makeAlphanumeric(text)];
+                const encoded = encodeURI(text), bytes = [];
+                for (let i = 0; i < encoded.length; i++) {
+                    if (encoded[i] !== '%') bytes.push(encoded.charCodeAt(i));
+                    else {
+                        bytes.push(parseInt(encoded.slice(i + 1, i + 3), 16));
+                        i += 2;
+                    }
+                }
+                return [QrSegment.makeBytes(bytes)];
+            };
+            QrSegment.makeBytes = function(bytes) {
+                const bb = [];
+                for (const byte of bytes) appendBits(byte, 8, bb);
+                return new QrSegment(QrSegment.Mode.BYTE, bytes.length, bb);
+            };
+            QrSegment.makeNumeric = function(text) {
+                if (!/^[0-9]*$/.test(text)) throw new RangeError('Invalid numeric QR segment');
+                const bb = [];
+                for (let i = 0; i < text.length;) {
+                    const count = Math.min(text.length - i, 3);
+                    appendBits(parseInt(text.slice(i, i + count), 10), count * 3 + 1, bb);
+                    i += count;
+                }
+                return new QrSegment(QrSegment.Mode.NUMERIC, text.length, bb);
+            };
+            QrSegment.makeAlphanumeric = function(text) {
+                if (!/^[A-Z0-9 $%*+.\/:-]*$/.test(text))
+                    throw new RangeError('Invalid alphanumeric QR segment');
+                let bb = [];
+                let i;
+                for (i = 0; i + 2 <= text.length; i += 2) {
+                    let temp = QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)) * 45;
+                    temp += QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i + 1));
+                    for (let j = 10; j >= 0; j--)
+                        bb.push((temp >>> j) & 1);
+                }
+                if (i < text.length) {
+                    let temp = QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i));
+                    for (let j = 5; j >= 0; j--)
+                        bb.push((temp >>> j) & 1);
+                }
+                return new QrSegment(QrSegment.Mode.ALPHANUMERIC, text.length, bb);
+            };
+            QrSegment.getTotalBits = function(segs, version) {
+                let result = 0;
+                for (let seg of segs) {
+                    let ccbits = seg.mode.numCharCountBits(version);
+                    if (seg.numChars >= (1 << ccbits)) return Infinity;
+                    result += 4 + ccbits + seg.data.length;
+                }
+                return result;
+            };
+            QrSegment.ALPHANUMERIC_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+            function Mode(modeBits, numBitsCharCount) {
+                this.modeBits = modeBits;
+                this.numBitsCharCount = numBitsCharCount;
+            }
+            Mode.prototype.numCharCountBits = function(ver) {
+                return this.numBitsCharCount[Math.floor((ver + 7) / 17)];
+            };
+            QrSegment.Mode = {
+                NUMERIC: new Mode(0x1, [10, 12, 14]),
+                ALPHANUMERIC: new Mode(0x2, [9, 11, 13]),
+                BYTE: new Mode(0x4, [8, 16, 16]),
+                KANJI: new Mode(0x8, [8, 10, 12]),
+                ECI: new Mode(0x7, [0, 0, 0]),
+            };
+            function Ecc(ordinal, formatBits) {
+                this.ordinal = ordinal;
+                this.formatBits = formatBits;
+            }
+            Ecc.LOW = new Ecc(0, 1);
+            Ecc.MEDIUM = new Ecc(1, 0);
+            Ecc.QUARTILE = new Ecc(2, 3);
+            Ecc.HIGH = new Ecc(3, 2);
+            function getBit(x, i) {
+                return ((x >>> i) & 1) != 0;
+            }
+            function appendBits(value, length, buffer) {
+                if (length < 0 || length > 31 || value >>> length !== 0)
+                    throw new RangeError('QR bit value out of range');
+                for (let i = length - 1; i >= 0; i--)
+                    buffer.push((value >>> i) & 1);
+            }
+            return {
+                QrCode: QrCode,
+                QrSegment: QrSegment,
+                Ecc: Ecc,
+            };
+        })();
+
         // Add FontLoader to THREE namespace
         THREE.FontLoader = class FontLoader extends THREE.Loader {
             constructor(manager) {
@@ -4917,23 +5398,7 @@
             }
 
             updateShareUrl() {
-                // Update QR code to include host parameter
-                const currentFile = window.location.pathname.split('/').pop() || 'index.html';
-                const params = new URLSearchParams({
-                    host: this.roomId
-                });
-                const shareUrl = `https://${REPO_OWNER}.github.io/${REPO_NAME}/${currentFile}?${params}`;
-
-                // Update QR code
-                const qrUrlElement = document.getElementById('qr-url');
-                if (qrUrlElement) {
-                    qrUrlElement.textContent = shareUrl;
-                }
-
-                // Regenerate QR code
-                if (this.world.generateQRCode) {
-                    this.world.generateQRCode(shareUrl);
-                }
+                document.getElementById('include-room').disabled = !this.roomId;
 
                 // Update share button to show multiplayer status
                 const shareButton = document.getElementById('share-button');
@@ -4943,7 +5408,7 @@
 
                 // Show multiplayer info in modal
                 const multiplayerInfo = document.getElementById('multiplayer-info');
-                if (multiplayerInfo) {
+                if (multiplayerInfo && document.getElementById('include-room').checked) {
                     multiplayerInfo.style.display = 'block';
                 }
             }
@@ -5155,6 +5620,13 @@
 
                 this.camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
                 this.camera.position.set(0, CURRENT_WORLD.cameraHeight, 10);
+                const pose = new URLSearchParams(location.hash.slice(1)).get('view')?.split(',').map(Number);
+                if (pose?.length === 5 && pose.every(v=>Number.isFinite(v) && Math.abs(v)<=100000)
+                    && Math.abs(pose[3])<=1.5708) {
+                    this.camera.position.set(...pose.slice(0,3));
+                    this.rotation.x = Math.max(-Math.PI/2,Math.min(Math.PI/2,pose[3]));
+                    this.rotation.y = pose[4];
+                }
 
                 this.renderer = new THREE.WebGLRenderer({ 
                     antialias: true, 
@@ -5500,50 +5972,47 @@
                 const copyButton = document.getElementById('copy-url-btn');
                 const qrUrlElement = document.getElementById('qr-url');
 
-                // Check if we're in multiplayer mode
-                const urlParams = new URLSearchParams(window.location.search);
-                const hostId = urlParams.get('host');
-                const currentFile = window.location.pathname.split('/').pop() || 'index.html';
-
-                let worldUrl;
-                if (this.multiplayer && this.multiplayer.isHost) {
-                    // Host URL includes room ID
-                    const params = new URLSearchParams({
-                        host: this.multiplayer.roomId
-                    });
-                    worldUrl = `https://${REPO_OWNER}.github.io/${REPO_NAME}/${currentFile}?${params}`;
-                } else if (hostId) {
-                    // Already in multiplayer session
-                    worldUrl = window.location.href;
-                } else {
-                    // Single player URL
-                    worldUrl = `https://${REPO_OWNER}.github.io/${REPO_NAME}/${currentFile}`;
-                }
-
-                qrUrlElement.textContent = worldUrl;
-
+                const invite = document.getElementById('include-room');
+                let viewpoint;
+                const refresh = () => {
+                    const url = new URL(location.protocol === 'file:' ?
+                        'https://kody-w.github.io/localFirstTools/NexusWorlds.html' : location.origin + location.pathname);
+                    const room = invite.checked && this.multiplayer?.roomId;
+                    if (room) url.searchParams.set('host',room);
+                    url.hash = 'view=' + viewpoint;
+                    document.getElementById('multiplayer-info').style.display = room ? 'block' : 'none';
+                    qrUrlElement.textContent = url.href;
+                    copyButton.textContent = 'Copy URL';
+                    copyButton.classList.remove('copied');
+                    this.generateQRCode(url.href);
+                };
+                invite.onchange = refresh;
+                shareButton.onkeydown = e => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); shareButton.click(); }
+                };
                 shareButton.addEventListener('click', () => {
+                    if (qrModal.classList.contains('show')) return qrClose.click();
+                    if (document.pointerLockElement) document.exitPointerLock();
+                    const {x,y,z} = this.camera.position;
+                    viewpoint = [x,y,z,this.rotation.x,this.rotation.y].map(v=>+v.toFixed(5)).join(',');
+                    invite.checked = false;
+                    invite.disabled = !this.multiplayer?.roomId;
                     qrModal.classList.add('show');
-                    // Update URL if multiplayer is active
-                    if (this.multiplayer && this.multiplayer.roomId) {
-                        const params = new URLSearchParams({
-                            host: this.multiplayer.roomId
-                        });
-                        const multiplayerUrl = `https://${REPO_OWNER}.github.io/${REPO_NAME}/${currentFile}?${params}`;
-                        qrUrlElement.textContent = multiplayerUrl;
-                        this.generateQRCode(multiplayerUrl);
-                    } else {
-                        this.generateQRCode(worldUrl);
-                    }
+                    refresh();
+                    qrClose.focus();
                 });
 
                 qrClose.addEventListener('click', () => {
                     qrModal.classList.remove('show');
+                    shareButton.focus({preventScroll:true});
+                });
+                document.addEventListener('keydown',e=>{
+                    if (e.key==='Escape' && qrModal.classList.contains('show')) qrClose.click();
                 });
 
                 qrModal.addEventListener('click', (e) => {
                     if (e.target === qrModal) {
-                        qrModal.classList.remove('show');
+                        qrClose.click();
                     }
                 });
 
@@ -5559,7 +6028,7 @@
                             copyButton.classList.remove('copied');
                         }, 2000);
                     } catch (err) {
-                        console.error('Failed to copy:', err);
+                        window.prompt('Copy this viewpoint link',qrUrlElement.textContent);
                     }
                 });
             }
@@ -5568,38 +6037,21 @@
                 const container = document.getElementById('qr-code-container');
                 container.innerHTML = '';
 
-                const loadQRious = () => {
-                    return new Promise((resolve, reject) => {
-                        if (window.QRious) {
-                            resolve();
-                        } else {
-                            const script = document.createElement('script');
-                            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js';
-                            script.onload = resolve;
-                            script.onerror = reject;
-                            document.head.appendChild(script);
-                        }
-                    });
-                };
-
-                loadQRious().then(() => {
+                try {
+                    const qr = qrcodegen.QrCode.encodeText(url, qrcodegen.Ecc.MEDIUM);
                     const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = (qr.size+8)*5;
+                    const ctx = canvas.getContext('2d');
+                    ctx.fillStyle = 'white';
+                    ctx.fillRect(0,0,canvas.width,canvas.height);
+                    ctx.fillStyle = 'black';
+                    qr.modules.forEach((row,y)=>row.forEach((on,x)=>{
+                        if (on) ctx.fillRect((x+4)*5,(y+4)*5,5,5);
+                    }));
                     container.appendChild(canvas);
-
-                    new window.QRious({
-                        element: canvas,
-                        value: url,
-                        size: 250,
-                        background: 'white',
-                        foreground: 'black',
-                        level: 'H'
-                    });
-                }).catch(() => {
-                    const img = document.createElement('img');
-                    img.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(url)}`;
-                    img.alt = 'QR Code';
-                    container.appendChild(img);
-                });
+                } catch {
+                    container.textContent = 'QR unavailable. Copy the link below.';
+                }
             }
 
             setupEventListeners() {
