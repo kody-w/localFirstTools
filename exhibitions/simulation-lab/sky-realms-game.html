@@ -1542,6 +1542,61 @@
         function sweepWings(pilot,boost){
             for(const wing of pilot.wings)wing.rotation.y=wing.scale.x*(boost?-.58:0);
         }
+        const calmFlight=matchMedia('(prefers-reduced-motion: reduce)');
+        let wake;
+        function createWake(){
+            const slots=80,geometry=new THREE.BufferGeometry(),indices=[];
+            const positions=new THREE.BufferAttribute(new Float32Array(slots*12),3);
+            const colors=new THREE.BufferAttribute(new Float32Array(slots*12),3);
+            for(let i=0;i<slots-1;i++)for(const k of [4*i,4*i+2]){
+                indices.push(k,k+1,k+4,k+1,k+5,k+4);
+            }
+            geometry.setIndex(indices);
+            geometry.setAttribute('position',positions);
+            geometry.setAttribute('color',colors);
+            const mesh=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
+                vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,
+                side:THREE.DoubleSide,depthWrite:false
+            }));
+            mesh.name='Wingtip trails';
+            mesh.frustumCulled=false;
+            scene.add(mesh);
+            const tips=Array.from({length:slots},()=>[new THREE.Vector3(),new THREE.Vector3()]);
+            const times=new Float64Array(slots),boosts=new Uint8Array(slots);
+            let head=0,count=0;
+            function clear(){count=0;mesh.visible=false}
+            function update(){
+                if(calmFlight.matches || !flightTime)return clear();
+                // Keep a live leading edge, retaining older pairs at up to 120 Hz.
+                if(count<2 || times[head]-times[(head+slots-1)%slots]>=1/120){
+                    head=(head+1)%slots;
+                    count=Math.min(slots,count+1);
+                }
+                times[head]=flightTime;
+                boosts[head]=boostLeft>0;
+                player.updateMatrixWorld(true);
+                for(let j=0;j<2;j++)tips[head][j].set(2.57,.83,1.54).applyMatrix4(player.wings[j].matrixWorld);
+                for(let i=0;i<count;i++){
+                    const index=(head+slots-i)%slots;
+                    const fade=1-(flightTime-times[index])/.44;
+                    if(fade<=0){count=i;break}
+                    const boost=boosts[index],width=fade*(boost ? .15 : .065);
+                    const left=tips[index][0],right=tips[index][1];
+                    const scale=width/left.distanceTo(right);
+                    const dx=(right.x-left.x)*scale,dy=(right.y-left.y)*scale,dz=(right.z-left.z)*scale;
+                    for(let j=0;j<2;j++){
+                        const p=tips[index][j],k=4*i+2*j;
+                        positions.setXYZ(k,p.x-dx,p.y-dy,p.z-dz);
+                        positions.setXYZ(k+1,p.x+dx,p.y+dy,p.z+dz);
+                        for(let v=k;v<=k+1;v++)colors.setXYZ(v,boost?fade:0,fade*(boost ? .65 : .8),fade*(boost ? .12 : 1));
+                    }
+                }
+                geometry.setDrawRange(0,(count-1)*12);
+                positions.needsUpdate=colors.needsUpdate=true;
+                mesh.visible=count>1;
+            }
+            return {clear,update};
+        }
         function flightPose(pilot){
             if(!pilot.wings){
                 const right=gliderWing(),left=right.clone();
@@ -1569,6 +1624,8 @@
         }
         let flightIndex=0,flightTime=0,boostLeft=0,boostWait=0;
         function resetFlight(){
+            if(!wake)wake=createWake();
+            wake.clear();
             flightIndex=flightTime=boostLeft=boostWait=0;
             flightSplits=[];
             ghostIndex=0;
@@ -1615,6 +1672,7 @@
             p.z=THREE.MathUtils.clamp(p.z,-270,270);
             p.y=flightAltitude(p.x,p.z);
             player.rotation.z=THREE.MathUtils.lerp(player.rotation.z,-.4*THREE.MathUtils.clamp(dx,-1,1),Math.min(1,6*dt));
+            wake.update();
             const behind=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
             const setback=Math.max(8,4.7/camera.aspect);
             camera.position.copy(p).addScaledVector(behind,setback);
