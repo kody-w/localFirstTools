@@ -1278,6 +1278,7 @@
             <form method="dialog">
                 <h3 id="lab-title">ARENA LAB</h3>
                 <button type="button" id="lab-sprint">Run Neon Eight · 12s</button>
+                <button type="button" id="lab-daily">Daily Circuit</button>
                 <p>Stay within 3 m of the pink runner for 75% of the course. Follow cyan arrows; orange shows the next turn. Empty deck, no saves.</p>
                 <label><input type="checkbox" id="lab-ghost"> Race your last route · first 3 minutes</label>
                 <label><input type="checkbox" id="lab-vote"> Simulated crowd votes on movement boosts</label>
@@ -7742,6 +7743,30 @@
             [4,12,-18,'BACK'],[5,12,-6,'LEFT'],[7,-12,-6,'BACK'],
             [8,-12,6,'RIGHT'],[9,0,6,'FORWARD'],[11,0,-18,'HOLD'],[12,0,-18,'FINISH']]
             .map(([t,x,z,cue])=>({t,p:[x,1.8,z],cue}));
+        function dailyCircuit(day){
+            let seed=Number(day.replaceAll('-',''));
+            function pick(n){
+                seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+                return (seed>>>0)%n;
+            }
+            let x=0,z=6,t=1,across=pick(2);
+            const frames=[{t:0,p:[x,1.8,z],cue:'READY'}];
+            for(let i=0;i<10;i++){
+                const options=[-24,-12,12,24].filter(d=>Math.abs((across?x:z)+d)<=24);
+                const step=options[pick(options.length)];
+                const cue=across?(step>0?'RIGHT':'LEFT'):(step>0?'BACK':'FORWARD');
+                frames.push({t,p:[x,1.8,z],cue});
+                if(across)x+=step;else z+=step;
+                across=!across;
+                t+=Math.abs(step)/12;
+            }
+            frames.push({t,p:[x,1.8,z],cue:'HOLD'},{t:t+1,p:[x,1.8,z],cue:'FINISH'});
+            return frames;
+        }
+        const dayUTC=()=>new Date().toISOString().slice(0,10);
+        let dailyDay=dayUTC(),dailyRoute=dailyCircuit(dailyDay);
+        const guided=route=>route===neonEight||route===dailyRoute;
+        const trialName=()=>fullTrial?'PRACTICE':guestRoute===dailyRoute?'DAILY CIRCUIT':guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL';
         let chaseTime=0, chaseBest=null, chasePrevious;
         let sprintLegs=null,sprintTimes,fullTrial=null,practiceRouteFrames=null;
         function fileLegs(duration){
@@ -8047,6 +8072,8 @@
         lab.addEventListener('close',stopRoute);
         document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRoute()});
         document.getElementById('btn-lab').onclick=()=>{
+            const today=dayUTC();
+            document.getElementById('lab-daily').textContent=`Daily Circuit · ${dailyCircuit(today).at(-1).t}s · ${today} UTC`;
             for(const key of ['map','vote','ghost'])document.getElementById('lab-'+key).checked=!!setup[key];
             draft=setup.items.slice();
             deckX=deckZ=0;
@@ -8151,14 +8178,23 @@
         document.getElementById('lab-local-route').onclick=()=>{refreshRoute();drawDeck()};
         function startChase(route,trial=false){
             guestRoute=route;
-            sprintLegs=route===neonEight?neonEight:trial?fileLegs(route.at(-1).t):null;
+            sprintLegs=guided(route)?route:trial?fileLegs(route.at(-1).t):null;
             chaseBest=null;
+            if(route===dailyRoute){
+                const saved=readLab('stormline_daily');
+                if(saved?.day===dailyDay && Number.isInteger(saved.best) && saved.best>=0 && saved.best<=100)chaseBest=saved.best;
+            }
             setup={items:draft,map:!sprintLegs && mapToggle.checked,vote:false,ghost:true};
             stopRoute();
             lab.close();
             startGame();
         }
         document.getElementById('lab-sprint').onclick=()=>startChase(neonEight);
+        document.getElementById('lab-daily').onclick=()=>{
+            dailyDay=dayUTC();
+            dailyRoute=dailyCircuit(dailyDay);
+            startChase(dailyRoute);
+        };
         document.getElementById('lab-race').onclick=()=>{
             if(previewName!=='File'||!previewRoute.length)return;
             const origin=previewRoute[0].t,duration=previewRoute.at(-1).t-origin;
@@ -8322,12 +8358,12 @@
                 if(!group.visible)return;
                 zone.position.set(echo.position.x,.09,echo.position.z);
                 zone.material.color.setHex(gap<=3?0x62fff4:0xff75df);
-                if(index===leg && source===replay && replay===neonEight)return;
+                if(index===leg && source===replay && guided(replay))return;
                 leg=index;
                 source=replay;
                 arrows.count=0;
                 path.length=0;
-                const sprint=replay===neonEight;
+                const sprint=guided(replay);
                 let x=echo.position.x,z=echo.position.z,travel=0,next=1.5;
                 if(!sprint)path.push({x,z});
                 // Imported samples may be only centimetres apart. Space arrows by path length.
@@ -8483,10 +8519,10 @@
                 minimapCtx.fillStyle=colors[o.type];
                 minimapCtx.fillRect(88+o.x*scale,88+o.z*scale,4,4);
             }
-            if(guestRoute && guestRoute!==neonEight && echo?.visible)courseGuide?.drawPreview(minimapCtx,scale);
-            if(guestRoute===neonEight && echo?.visible){
-                for(let i=neonEight.length-2;i>=cursor;i--){
-                    const a=neonEight[i].p,b=neonEight[i+1].p;
+            if(guestRoute && !guided(guestRoute) && echo?.visible)courseGuide?.drawPreview(minimapCtx,scale);
+            if(guided(guestRoute) && echo?.visible){
+                for(let i=guestRoute.length-2;i>=cursor;i--){
+                    const a=guestRoute[i].p,b=guestRoute[i+1].p;
                     minimapCtx.strokeStyle=i===cursor?'#62fff4':i===cursor+1?'#ffab55':'#819db988';
                     minimapCtx.beginPath();
                     minimapCtx.moveTo(90+a[0]*scale,90+a[2]*scale);
@@ -8721,10 +8757,10 @@
             document.getElementById('loading-screen').classList.add('hidden');
             state.menuSelection = 0;
             setCursorMode(false);
-            if(location.hash==='#neon-eight' && !sprintOpened){
+            if(['#neon-eight','#daily-circuit'].includes(location.hash) && !sprintOpened){
                 sprintOpened=true;
                 document.getElementById('btn-lab').click();
-                document.getElementById('lab-sprint').focus();
+                document.getElementById(location.hash==='#daily-circuit'?'lab-daily':'lab-sprint').focus();
             }
             if(skyTransfer!==null){
                 const payload=skyTransfer;
@@ -8828,7 +8864,7 @@
             if(sprintLegs){
                 waveEvents.length=0;
                 relay.visible=false;
-                document.getElementById('wave-display').textContent=fullTrial?'PRACTICE':guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL';
+                document.getElementById('wave-display').textContent=trialName();
                 document.getElementById('wave-announce').classList.remove('show');
             }else spawnWave(state.wave);
 
@@ -9003,7 +9039,16 @@
                 }
             });
             practiceLeg.hidden=!fullTrial&&!practiceRouteFrames;
-            document.getElementById('sprint-grade').textContent=`${fullTrial?'PRACTICE':guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL'} · ${percent}%`;
+            document.getElementById('sprint-grade').textContent=`${trialName()} · ${percent}%`;
+            if(guestRoute===dailyRoute){
+                tip=`${dailyDay} UTC · ${tip}`;
+                try {
+                    const prior=readLab('stormline_daily');
+                    if(prior?.day===dailyDay && Number.isInteger(prior.best) && prior.best<=100)chaseBest=Math.max(chaseBest,prior.best);
+                    if(dayUTC()===dailyDay)localStorage.setItem('stormline_daily',JSON.stringify({day:dailyDay,best:chaseBest}));
+                    else tip+=' Previous day · session only.';
+                } catch {tip+=' Best saved for this session only.'}
+            }
             document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / ${Number(total.toFixed(2))}s in range · Best ${chaseBest}%`;
             document.getElementById('sprint-tip').textContent=tip;
             gameOver();
