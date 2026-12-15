@@ -42,6 +42,8 @@
         #atlas-map { display:block; position:static; width:100%; height:auto; margin:12px auto;
             cursor:crosshair; touch-action:manipulation; pointer-events:auto }
         #atlas-readout { display:block; margin:10px; font:14px monospace }
+        #forecast { display:block; width:100%; margin:8px 0; accent-color:#80e5ff }
+        #forecast-controls { margin:10px auto; font-size:14px }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -975,6 +977,12 @@
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
         <output id="atlas-readout"></output>
         <p id="solar-elevation"></p>
+        <div id="forecast-controls">
+            <label for="forecast">Daylight forecast · <span id="forecast-time">Now</span></label>
+            <input id="forecast" type="range" min="0" max="24" step=".05" value="0">
+            <button id="forecast-now" class="secondary" hidden>Back to now</button>
+            <button id="forecast-apply" hidden>Advance to preview</button>
+        </div>
         <button id="atlas-light" aria-pressed="false">Show night side</button>
         <button id="atlas-share">Copy site link</button>
         <button id="atlas-orbit">Orbit above site</button>
@@ -1472,6 +1480,42 @@
         const atlasLight = document.getElementById('atlas-light');
         const elevation = document.getElementById('solar-elevation');
         const localSun = new THREE.Vector3();
+        const forecast = document.getElementById('forecast');
+        const forecastApply = document.getElementById('forecast-apply');
+        const forecastNow = document.getElementById('forecast-now');
+        function setForecast(seconds) {
+            forecast.value = seconds;
+            document.getElementById('forecast-time').textContent = seconds ? `+${seconds.toFixed(2)} million years` : 'Now';
+            forecastApply.hidden = forecastNow.hidden = !seconds;
+            atlasOrbit.disabled = isTransitioning || !!seconds;
+            updateSun();
+        }
+        forecast.oninput = ()=>setForecast(forecast.valueAsNumber);
+        forecastNow.onclick = ()=>setForecast(0);
+        forecastApply.onclick = ()=>{
+            const seconds = forecast.valueAsNumber;
+            advanceOrbits(seconds*60);
+            elapsedSimulatedYears += seconds*YEARS_PER_SECOND;
+            updateElapsedLabel();
+            markChanged();
+            setForecast(0);
+        };
+        function forecastSun(steps) {
+            // Project the same nested orbits without advancing the simulation or its saves.
+            const planet = planets.find(p=>p.mesh===focusedObject || p.mesh===focusedObject.parent);
+            const angle = planet.angle+planet.speed*steps;
+            const spin = planet.mesh.rotation.y+.005*steps;
+            const axis = new THREE.Vector3(0,1,0);
+            localSun.set(-Math.cos(angle)*planet.dist,0,-Math.sin(angle)*planet.dist).applyAxisAngle(axis,-spin);
+            if (planet.mesh!==focusedObject) {
+                const moon = planet.moons.find(m=>m.mesh===focusedObject);
+                const phase = moon.angle+moon.speed*steps;
+                localSun.x -= Math.cos(phase)*moon.dist;
+                localSun.z -= Math.sin(phase)*moon.dist;
+                localSun.applyAxisAngle(axis,-moon.mesh.rotation.y-.01*steps);
+            }
+            localSun.normalize();
+        }
         const shadeMap = document.createElement('canvas');
         shadeMap.width = 256;
         shadeMap.height = 128;
@@ -1488,8 +1532,12 @@
             return surfaceNormal((atlasX+.5)/atlasMap.width,(atlasY+.5)/atlasMap.height);
         }
         function updateSun() {
-            star.getWorldPosition(localSun);
-            focusedObject.worldToLocal(localSun).normalize();
+            if (forecast.valueAsNumber) forecastSun(forecast.valueAsNumber*60);
+            else {
+                star.getWorldPosition(localSun);
+                focusedObject.updateWorldMatrix(true,false);
+                focusedObject.worldToLocal(localSun).normalize();
+            }
             const angle = Math.asin(THREE.MathUtils.clamp(selectedNormal().dot(localSun),-1,1))*180/Math.PI;
             elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon`;
             if (nightVisible) paintAtlas();
@@ -1551,7 +1599,7 @@
             atlasMap.height = image.height;
             document.getElementById('atlas-title').textContent = focusedObject.userData.data.name;
             atlasShare.hidden = currentSeed === null;
-            atlasOrbit.disabled = isTransitioning;
+            setForecast(0);
             inspectSurface(x ?? image.width/2,y ?? image.height/2);
             atlasDialog.showModal();
             atlasMap.focus();
@@ -2339,7 +2387,7 @@
             lastOrbitFrame = now;
 
             // Skip physics updates when paused (but still render)
-            if (!isPaused) {
+            if (!isPaused && !(atlasDialog.open && forecast.valueAsNumber)) {
                 const delta = Math.min(elapsed,250)/1000*timeSpeed;
                 // Saved orbital speeds are radians per frame at the original 60 Hz.
                 const steps = delta*60;
@@ -2389,7 +2437,7 @@
                     targetCameraPosition = null;
                     targetLookAt = null;
                     isTransitioning = false;
-                    atlasOrbit.disabled = false;
+                    atlasOrbit.disabled = forecast.valueAsNumber!==0;
                     document.body.classList.remove('transitioning');
                 }
             }
