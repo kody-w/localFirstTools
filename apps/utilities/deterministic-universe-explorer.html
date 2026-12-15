@@ -70,6 +70,11 @@
         #status { font-size: 11px; line-height: 1.5; color: #ffd59b; margin: 6px 0 0; }
         #status:empty { display: none; }
         #walk-pad,#ground-view { display:none }
+        #trail { position:fixed; top:12px; left:12px; width:clamp(100px,25vh,156px);
+            background:#001421d9; border:1px solid #68ffff66; border-radius:14px;
+            text-align:center; font:12px/1.5 monospace; color:#ffcf77; padding:6px }
+        #trail canvas { display:block; width:100% }
+        #trail-distance { color:#90ffff }
         @media (pointer:coarse) {
             #instructions { bottom:64px!important; box-sizing:border-box; padding:0 14px 0 145px; text-align:right!important }
             #instructions .keyboard-help { display:none }
@@ -166,6 +171,11 @@
     </div>
     
     <div id="instructions" style="display:none; position:absolute; bottom:20px; width:100%; text-align:center; color:#fff; text-shadow:0 0 5px #000; pointer-events:none;">
+        <div id="trail">
+            <canvas id="trail-map" width="320" height="320" aria-label="Trail, facing up. Gold marks the landing site."></canvas>
+            <div id="trail-home"></div>
+            <div id="trail-distance"></div>
+        </div>
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
         <button id="ground-view">First person</button>
@@ -1104,6 +1114,54 @@
             return pilot;
         }
 
+        const trailMap=document.getElementById('trail-map').getContext('2d');
+        const trailFacing=new THREE.Vector3();
+        let trail=[], walked=0, trailStep=2, nextTrailDraw=0;
+        function updateTrail(){
+            const {x,z}=STATE.player.position;
+            const previous=trail.at(-1);
+            if(Math.hypot(x-previous.x,z-previous.z)>=trailStep){
+                trail.push({x,z});
+                if(trail.length>512){
+                    trail=trail.filter((_,i)=>i%2===0);
+                    trailStep*=2;
+                }
+            }
+            const now=performance.now();
+            if(now<nextTrailDraw)return;
+            nextTrailDraw=now+66;
+            camera.getWorldDirection(trailFacing);
+            const yaw=Math.atan2(trailFacing.x,trailFacing.z);
+            const dx=trail[0].x-x,dz=trail[0].z-z;
+            const distance=Math.hypot(dx,dz);
+            const bearing=yaw-Math.atan2(dx,dz);
+            const arrow=['↑','↗','→','↘','↓','↙','←','↖'][(Math.round(bearing*4/Math.PI)+8)%8];
+            document.getElementById('trail-home').textContent=distance<2?'At landing site':`${arrow} Landing ${Math.round(distance)}m`;
+            document.getElementById('trail-distance').textContent=`${Math.round(walked)}m walked`;
+            const c=trailMap;
+            c.clearRect(0,0,320,320);
+            c.save();
+            c.translate(160,160);
+            c.strokeStyle='#427686';c.lineWidth=2;
+            for(const radius of [72,144]){
+                c.beginPath();c.arc(0,0,radius,0,2*Math.PI);c.stroke();
+            }
+            c.clip();
+            c.save();
+            c.rotate(yaw);
+            const scale=132/Math.max(40,distance);
+            c.beginPath();
+            for(const p of trail)c.lineTo((x-p.x)*scale,(z-p.z)*scale);
+            c.lineTo(0,0);
+            c.strokeStyle='#77faff';c.lineWidth=5;c.stroke();
+            c.fillStyle='#ffcf77';
+            c.beginPath();c.arc(-dx*scale,-dz*scale,10,0,2*Math.PI);c.fill();
+            c.restore();
+            c.beginPath();c.moveTo(0,-19);c.lineTo(13,13);c.lineTo(0,8);c.lineTo(-13,13);c.closePath();
+            c.fillStyle='white';c.fill();
+            c.restore();
+        }
+
         function landOnSurface(planet, x=0, z=0) {
             STATE.transitioning = true;
             document.getElementById('loading').style.opacity = 1;
@@ -1122,6 +1180,9 @@
                 STATE.player.phase = 0;
                 STATE.playerMomentum.vx = STATE.playerMomentum.vz = 0;
                 STATE.player.position.set(x, 200, z);
+                trail=[{x,z}];
+                walked=nextTrailDraw=0;
+                trailStep=2;
                 STATE.player.castShadow = true;
                 surfaceGroup.add(STATE.player);
                 
@@ -1383,6 +1444,7 @@
                     
                     STATE.player.position.x = THREE.MathUtils.clamp(oldPos.x+momentum.x,-9999,9999);
                     STATE.player.position.z = THREE.MathUtils.clamp(oldPos.z+momentum.z,-9999,9999);
+                    walked+=Math.hypot(STATE.player.position.x-oldPos.x,STATE.player.position.z-oldPos.z);
                     
                     // Rotate player to face movement
                     if (momentum.speed > 0.5) {
@@ -1425,6 +1487,7 @@
                 }
                 
                 controls.update();
+                updateTrail();
             } else {
                 controls.update();
             }
