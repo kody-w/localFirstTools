@@ -20,6 +20,22 @@ require('node:vm').runInThisContext(
   section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const courses=new Set();
+  for(let i=0;i<366;i++){
+    const day=new Date(Date.UTC(2028,0,1+i)).toISOString().slice(0,10);
+    const course=dailyCircuit(day);
+    assert(validRoute(course));
+    assert.deepEqual(course,dailyCircuit(day));
+    courses.add(JSON.stringify(course));
+    for(let j=1;j<course.length-2;j++){
+      const {p:[x,,z],t,cue}=course[j],next=course[j+1];
+      const dx=next.p[0]-x,dz=next.p[2]-z;
+      assert(Math.hypot(next.p[0],next.p[2])<48);
+      assert.equal(Math.hypot(dx,dz),12*(next.t-t));
+      assert.equal(cue,dx?(dx>0?'RIGHT':'LEFT'):(dz>0?'BACK':'FORWARD'));
+    }
+  }
+  assert(courses.size>350);
   const sky={time:12,splits:[1,2,3,4,5],points:[[0,2,-8],[3,7,-12,6.75],[12,2,-8,3]]};
   const adapted=skyCircuitRoute(sky);
   assert.equal(adapted.scale,1);
