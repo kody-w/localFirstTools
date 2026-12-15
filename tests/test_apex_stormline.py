@@ -41,6 +41,12 @@ require('node:vm').runInThisContext(
     assert.deepEqual(Array.from(sprintTimes,t=>Math.round(t*6)),[2,1,0,0,1,2]);
     assert.equal(sprintTrace.at(-1).t,2);
   }
+  replay=[{t:0,p:[0,0,0]},{t:180,p:[18,0,0]}];
+  sprintLegs=fileLegs(180);sprintTrace=[];chasePrevious=[0,0,0];
+  scoreChase(0,180,0,[18,0,0]);
+  assert(validRoute(sprintTrace));
+  assert.deepEqual(sprintTrace.at(-1),{t:180,p:[18,0,0]});
+  assert(JSON.stringify(sprintTrace).length<512*1024);
   sprintLegs=null;
   assert(validDeck([{type:'wall',x:8,z:4}]));
   assert(!validDeck([{type:'wall',x:99,z:4}]));
