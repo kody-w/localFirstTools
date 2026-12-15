@@ -513,6 +513,8 @@
                             <select id="review-leg" aria-label="Jump to leg"></select>
                         </div>
                         <output id="flight-position" for="flight-scrub"></output>
+                        <button id="record-flight" hidden>Record up to 10s</button>
+                        <div id="clip-note" role="status"></div>
                         <button id="practice-flight" hidden>Practice selected leg</button>
                     </details>
                 </div>
@@ -1906,9 +1908,65 @@
         }
         let advanceReview=null;
         const reviewPlay=document.getElementById('review-play');
+        const recordFlightButton=document.getElementById('record-flight');
+        const clipNote=document.getElementById('clip-note');
+        const clipType=window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream&&
+            ['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
+        let flightClip=null;
+        function startClip(film){
+            const canvas=document.createElement('canvas');
+            canvas.width=film.width;
+            canvas.height=film.height;
+            const c=canvas.getContext('2d');
+            // WebGL readback starts at the bottom row; CSS transforms don't reach captureStream.
+            c.setTransform(1,0,0,-1,0,canvas.height);
+            const frame=()=>c.drawImage(film,0,0);
+            let stream,timer;
+            const chunks=[];
+            function release(){
+                clearTimeout(timer);
+                stream?.getTracks().forEach(track=>track.stop());
+                flightClip=null;
+                recordFlightButton.textContent='Record up to 10s';
+                recordFlightButton.disabled=false;
+            }
+            try{
+                stream=canvas.captureStream(24);
+                const recorder=new MediaRecorder(stream,{mimeType:clipType});
+                recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+                recorder.onerror=()=>{release();clipNote.textContent='Could not record this clip.'};
+                recorder.onstop=()=>{
+                    if(flightClip?.recorder!==recorder)return;
+                    release();
+                    if(!chunks.length){
+                        clipNote.textContent='No frames captured. Try a longer clip.';
+                        return;
+                    }
+                    const link=document.createElement('a');
+                    link.download='cloud-run-replay.'+(clipType.includes('mp4')?'mp4':'webm');
+                    link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType||clipType}));
+                    link.click();
+                    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+                    clipNote.textContent='Clip ready.';
+                };
+                recorder.start();
+                flightClip={recorder,frame};
+                frame();
+                timer=setTimeout(stopReview,10000);
+                recordFlightButton.textContent='Stop & save';
+                clipNote.textContent='Recording replay only. Switch 3D views for a cut. Pausing saves.';
+            }catch{
+                release();
+                clipNote.textContent='Video unavailable. Replay still works.';
+            }
+        }
         function stopReview(){
             advanceReview=null;
             reviewPlay.textContent='Play';
+            if(flightClip?.recorder.state==='recording'){
+                recordFlightButton.disabled=true;
+                flightClip.recorder.stop();
+            }
         }
         let renderFlightFilm;
         function createFlightFilm(canvas){
@@ -1981,6 +2039,7 @@
             const view=document.getElementById('review-view'),film=document.getElementById('flight-film');
             view.hidden=!islandFlight;
             view.value='map';
+            clipNote.textContent='';
             const track=islandFlight?flightTrack:lap.points;
             review.hidden=track.length<2;
             if(review.hidden)return;
@@ -2033,10 +2092,12 @@
                 const referencePose=other&&sample(other,time),pilotPose=sample(track,time);
                 const ghost=referencePose?.point,pilot=pilotPose.point;
                 film.hidden=view.value==='map';
+                recordFlightButton.hidden=film.hidden||!clipType;
                 c.canvas.hidden=!film.hidden;
                 if(!film.hidden){
                     if(!renderFlightFilm)renderFlightFilm=createFlightFilm(film);
                     renderFlightFilm(view.value==='side',leg.selectedIndex,time,pilotPose,referencePose);
+                    if(flightClip?.recorder.state==='recording')flightClip.frame();
                 }
                 if(ghost)drawPath(other,ghost,'#ff98ed',9);
                 drawPath(track,pilot,'#62fff4',4);
@@ -2051,7 +2112,16 @@
                 draw(time);
             }
             scrub.oninput=()=>seek(duration*(scrub.valueAsNumber/1000));
-            view.onchange=()=>draw(time);
+            view.onchange=()=>{
+                if(flightClip&&view.value==='map')stopReview();
+                draw(time);
+            };
+            recordFlightButton.onclick=()=>{
+                if(flightClip)return stopReview();
+                if(time>=duration)seek(0);
+                startClip(film);
+                if(flightClip&&!advanceReview)reviewPlay.click();
+            };
             leg.onchange=()=>seek(times[leg.selectedIndex-1]??0);
             review.ontoggle=()=>{if(!review.open)stopReview()};
             reviewPlay.onclick=()=>{
