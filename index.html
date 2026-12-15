@@ -2807,6 +2807,9 @@
         #play-shelf h2 { font-size:clamp(18px,3vw,28px); margin:0; letter-spacing:-.02em }
         #play-shelf nav { display:flex; flex-wrap:wrap; gap:8px }
         #play-daily { padding:0 16px 16px }
+        #play-reader { margin:0 16px 16px; padding:12px; border:1px dashed #42728b; border-radius:12px; font-size:14px; color:#bed8eb }
+        #play-reader button { padding:9px 12px; margin-right:8px; color:#071525; background:#78ffda; border:0; border-radius:8px; cursor:pointer; font-weight:700 }
+        #play-reader nav:not(:empty) { margin-top:10px }
         #play-shelf nav:empty { display:none }
         #play-shelf nav a {
             flex:1 1 210px; padding:12px; border:1px solid #385369; border-radius:10px;
@@ -2856,6 +2859,12 @@
         <dialog id="play-shelf" aria-labelledby="play-heading">
             <header><h2 id="play-heading">After Hours Arcade</h2><button id="close-play" autofocus>Close</button></header>
             <nav id="play-daily" aria-label="Today’s challenges"></nav>
+            <section id="play-reader">
+                <button id="play-pick" type="button">Open playable PNG</button>
+                <input id="play-file" type="file" accept="image/png,.png" hidden>
+                <span id="play-note" role="status">Or drop a race, eclipse or expedition image here. Read locally.</span>
+                <nav id="play-targets" aria-label="Play this image"></nav>
+            </section>
             <div id="play-grid"></div>
         </dialog>
 
@@ -3473,6 +3482,72 @@
             link.addEventListener('click',()=>trackOpen(path));
             return link;
         }
+        const playFile=document.getElementById('play-file'),playReader=document.getElementById('play-reader');
+        const playTargets=document.getElementById('play-targets'),playNote=document.getElementById('play-note');
+        let cardRead=0;
+        async function openArcadeCard(file){
+            if(!file)return;
+            const read=++cardRead;
+            playTargets.replaceChildren();
+            playNote.textContent='Reading image…';
+            try{
+                const header=await file.slice(0,256*1024+64).arrayBuffer();
+                if(read!==cardRead||!playShelf.open)return;
+                const view=new DataView(header),length=view.getUint32(33)+4;
+                if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                    view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                    view.getUint32(37)!==0x74455874||length+41>header.byteLength)throw Error();
+                const bytes=new Uint8Array(header,37,length);
+                let crc=-1;
+                for(const byte of bytes){
+                    crc^=byte;
+                    for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+                }
+                if(view.getUint32(length+37)!==((crc^-1)>>>0))throw Error();
+                const text=new TextDecoder().decode(bytes),split=text.indexOf('\0');
+                const type=text.slice(4,split),json=text.slice(split+1),data=JSON.parse(json);
+                // Only known local gallery routes can receive a card. Never open a URL supplied by the file.
+                function offer(id,suffix,label){
+                    const path=playPicks.find(item=>item[0]===id)[3];
+                    if(!showHiddenApps&&hiddenTools.includes(path.split('/').pop()))return;
+                    const link=arcadeLink(path,suffix);
+                    link.textContent=label;
+                    playTargets.append(link);
+                }
+                if(type==='SkyRealmsGhost'&&json.length<=256*1024&&
+                    ['sky-circuit-v1','sky-layout-v1','cloud-run-v1','cloud-daily-v1'].includes(data.format)){
+                    const payload=btoa(json);
+                    offer('realms','#arcade-ghost='+payload,'Race in Sky Realms');
+                    if(payload.length<=131072)offer('apex','#sky-lap='+payload,'Run in Apex');
+                }else if(type==='MayhemDrive'&&data.format==='mayhem-drive-v1'&&json.length<=128*1024){
+                    offer('mayhem','#arcade-ghost='+btoa(json),'Race in Mayhem');
+                }else if(type==='SolarEclipse'&&data.version===1&&typeof data.visit==='string'&&/^p\d{1,2}m\d{1,2}$/.test(data.visit)&&
+                    [data.seed,data.x,data.y,data.epoch].every(Number.isSafeInteger)&&data.seed>=0&&data.seed<1e15&&
+                    data.x>=0&&data.x<256&&data.y>=0&&data.y<128&&data.epoch>=0&&data.epoch<1e15&&
+                    Number.isFinite(data.forecast)&&data.forecast>=0&&data.forecast<=24){
+                    const params=new URLSearchParams({seed:data.seed,visit:data.visit,site:`${data.x},${data.y}`,
+                        epoch:data.epoch,forecast:data.forecast.toFixed(2),view:'horizon'});
+                    offer('solar','?'+params,'Revisit eclipse');
+                }else if(type==='UniverseWaypoint'&&data.version===1&&Number.isInteger(data.seed)&&data.seed>=0&&data.seed<=4294967295&&
+                    typeof data.location==='string'&&/^#surface\/s\d+\/p\d+\/at\/-?\d{1,4},-?\d{1,4}(?:\/survey\/-?\d{1,4},-?\d{1,4}\/[0-4])?$/.test(data.location)){
+                    const params=new URLSearchParams({seed:data.seed});
+                    if(Array.isArray(data.photo)&&data.photo.length===8&&data.photo.every(Number.isFinite))params.set('photo',data.photo.join(','));
+                    offer('universe','?'+params+data.location,'Return to the surface');
+                }else throw Error();
+                playNote.textContent=playTargets.childElementCount?'Choose where to open this image.':'This game is hidden. Enable Show Hidden to play.';
+            }catch{
+                if(read===cardRead)playNote.textContent='No intact game data. Use the original exported PNG, not a screenshot.';
+            }
+        }
+        document.getElementById('play-pick').onclick=()=>playFile.click();
+        playFile.onchange=()=>{openArcadeCard(playFile.files[0]);playFile.value=''};
+        playReader.ondragover=event=>event.preventDefault();
+        playReader.ondrop=event=>{event.preventDefault();openArcadeCard(event.dataTransfer.files[0])};
+        playShelf.addEventListener('close',()=>{
+            cardRead++;
+            playTargets.replaceChildren();
+            playNote.textContent='Or drop a race, eclipse or expedition image here. Read locally.';
+        });
         function openPlayShelf() {
             const grid = document.getElementById('play-grid');
             const daily = document.getElementById('play-daily');
