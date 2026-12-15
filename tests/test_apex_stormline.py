@@ -13,6 +13,7 @@ const section = (start,end) => html.slice(html.indexOf(start),html.indexOf(end,h
 const data = new Map([['apex_ghost_run','[{"t":40,"p":[1,2,3]},{"t":42,"p":[3,2,1]}]']]);
 const localStorage = {getItem:key=>data.get(key),setItem:(key,value)=>data.set(key,value)};
 const document = {getElementById:()=>({})};
+const location = {protocol:'file:'};
 const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
@@ -25,6 +26,11 @@ require('node:vm').runInThisContext(
   assert.deepEqual(plotted.map(({t})=>t),[0,1,3,4,6.5,7.5]);
   assert.deepEqual(plotted[0].p,[0,1.8,6]);
   assert.deepEqual(plotted.at(-1).p,[9,1.8,6]);
+  const points=[[0,-8],[4,-8],[4,-8],[48,0],[-48,0]];
+  assert.deepEqual(parseCourse(courseCode(points,9)),{points,speed:9});
+  for(const code of ['AC1-6-00','AC1-12-c','AC1-12-'+('cc'.repeat(65)),'AC1-6-'+('0coc'.repeat(8))]){
+    assert.equal(parseCourse(code),null);
+  }
   const courses=new Set();
   for(let i=0;i<366;i++){
     const day=new Date(Date.UTC(2028,0,1+i)).toISOString().slice(0,10);
