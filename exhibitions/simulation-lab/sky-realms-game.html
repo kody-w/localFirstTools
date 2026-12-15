@@ -514,6 +514,7 @@
                         </div>
                         <output id="flight-position" for="flight-scrub"></output>
                         <button id="record-flight" hidden>Record up to 10s</button>
+                        <button id="flight-reel" hidden>Save 6-gate reel · 9s</button>
                         <div id="clip-note" role="status"></div>
                         <button id="practice-flight" hidden>Practice selected leg</button>
                     </details>
@@ -1909,11 +1910,12 @@
         let advanceReview=null;
         const reviewPlay=document.getElementById('review-play');
         const recordFlightButton=document.getElementById('record-flight');
+        const flightReel=document.getElementById('flight-reel');
         const clipNote=document.getElementById('clip-note');
         const clipType=window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream&&
             ['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
         let flightClip=null;
-        function startClip(film){
+        function startClip(film,reel=false){
             const canvas=document.createElement('canvas');
             canvas.width=film.width;
             canvas.height=film.height;
@@ -1927,6 +1929,9 @@
                 clearTimeout(timer);
                 stream?.getTracks().forEach(track=>track.stop());
                 flightClip=null;
+                flightReel.disabled=false;
+                document.getElementById('review-view').disabled=false;
+                document.getElementById('review-speed').disabled=false;
                 recordFlightButton.textContent='Record up to 10s';
                 recordFlightButton.disabled=false;
             }
@@ -1943,7 +1948,7 @@
                         return;
                     }
                     const link=document.createElement('a');
-                    link.download='cloud-run-replay.'+(clipType.includes('mp4')?'mp4':'webm');
+                    link.download=(reel?'cloud-run-gates.':'cloud-run-replay.')+(clipType.includes('mp4')?'mp4':'webm');
                     link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType||clipType}));
                     link.click();
                     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
@@ -1951,10 +1956,12 @@
                 };
                 recorder.start();
                 flightClip={recorder,frame};
+                flightReel.disabled=true;
                 frame();
                 timer=setTimeout(stopReview,10000);
                 recordFlightButton.textContent='Stop & save';
-                clipNote.textContent='Recording replay only. Switch 3D views for a cut. Pausing saves.';
+                clipNote.textContent=reel?'Cutting six crossings at 1×. Pausing saves a partial reel.':
+                    'Recording replay only. Switch 3D views for a cut. Pausing saves.';
             }catch{
                 release();
                 clipNote.textContent='Video unavailable. Replay still works.';
@@ -1977,7 +1984,7 @@
             const pixels=new Uint8Array(image.data.buffer);
             const hidden=[guide,previewGate,scene.getObjectByName('Cloud Run exit'),scene.getObjectByName('Wingtip trails')];
             const behind=new THREE.Vector3();
-            return (side,leg,time,pilot,ghost)=>{
+            return (mode,leg,time,pilot,ghost)=>{
                 const objects=[player,gate,pacePilot,...hidden].filter(Boolean);
                 const saved=objects.map(o=>[o,o.visible,o.position.clone(),o.quaternion.clone(),o.wings?.[1].rotation.y]);
                 const previous=renderer.getRenderTarget();
@@ -1999,14 +2006,24 @@
                         }
                         else pacePilot.visible=false;
                     }
-                    const angle=pilot.yaw+(side?1.32:0);
-                    behind.set(Math.sin(angle),side?.23:.42,Math.cos(angle));
-                    lens.position.copy(pilot.point).addScaledVector(behind,side?10:8);
-                    lens.lookAt(pilot.point);
-                    if(!side)lens.rotateX(.16);
                     const [x,y,z]=flightPath[leg];
                     gate.position.set(x,y+22,z);
-                    gate.lookAt(lens.position);
+                    if(mode==='flyby'){
+                        const [px,,pz]=leg?flightPath[leg-1]:[0,70,0];
+                        const angle=Math.atan2(x-px,z-pz);
+                        gate.rotation.set(0,angle,0);
+                        behind.set(Math.sin(angle+1.05),.55,Math.cos(angle+1.05));
+                        lens.position.copy(gate.position).addScaledVector(behind,21);
+                        lens.lookAt(pilot.point);
+                    }else{
+                        const side=mode==='side';
+                        const angle=pilot.yaw+(side?1.32:0);
+                        behind.set(Math.sin(angle),side?.23:.42,Math.cos(angle));
+                        lens.position.copy(pilot.point).addScaledVector(behind,side?10:8);
+                        lens.lookAt(pilot.point);
+                        if(!side)lens.rotateX(.16);
+                        gate.lookAt(lens.position);
+                    }
                     flightFrame(leg,time);
                     spinStations(time);
                     renderer.setRenderTarget(target);
@@ -2039,6 +2056,7 @@
             const view=document.getElementById('review-view'),film=document.getElementById('flight-film');
             view.hidden=!islandFlight;
             view.value='map';
+            flightReel.hidden=!islandFlight||!clipType;
             clipNote.textContent='';
             const track=islandFlight?flightTrack:lap.points;
             review.hidden=track.length<2;
@@ -2077,7 +2095,7 @@
                 c.beginPath();c.arc(mapX(point.x),mapZ(point.z),width+5,0,2*Math.PI);
                 c.fillStyle=color;c.fill();
             }
-            function draw(time){
+            function draw(time,shot=null){
                 scrub.value=1000*time/duration;
                 const index=times.findIndex(end=>end>time);
                 leg.selectedIndex=index<0?times.length-1:index;
@@ -2091,12 +2109,12 @@
                 });
                 const referencePose=other&&sample(other,time),pilotPose=sample(track,time);
                 const ghost=referencePose?.point,pilot=pilotPose.point;
-                film.hidden=view.value==='map';
+                film.hidden=shot===null&&view.value==='map';
                 recordFlightButton.hidden=film.hidden||!clipType;
                 c.canvas.hidden=!film.hidden;
                 if(!film.hidden){
                     if(!renderFlightFilm)renderFlightFilm=createFlightFilm(film);
-                    renderFlightFilm(view.value==='side',leg.selectedIndex,time,pilotPose,referencePose);
+                    renderFlightFilm(shot===null?view.value:['chase','flyby','side'][shot%3],shot??leg.selectedIndex,time,pilotPose,referencePose);
                     if(flightClip?.recorder.state==='recording')flightClip.frame();
                 }
                 if(ghost)drawPath(other,ghost,'#ff98ed',9);
@@ -2121,6 +2139,32 @@
                 if(time>=duration)seek(0);
                 startClip(film);
                 if(flightClip&&!advanceReview)reviewPlay.click();
+            };
+            flightReel.onclick=()=>{
+                if(flightClip)return;
+                stopReview();
+                view.value='chase';
+                const starts=times.map((end,i)=>Math.max(0,end-(i===times.length-1?1.5:1.15)));
+                time=starts[0];
+                draw(time,0);
+                startClip(film,true);
+                if(!flightClip)return;
+                view.disabled=speed.disabled=true;
+                reviewPlay.textContent='Pause';
+                const start=performance.now();
+                let last=start;
+                advanceReview=now=>{
+                    if(now-last<1000/30)return;
+                    last=now;
+                    const elapsed=(now-start)/1000;
+                    const shot=Math.min(times.length-1,Math.floor(elapsed/1.5));
+                    time=Math.min(duration,starts[shot]+elapsed-shot*1.5);
+                    draw(time,shot);
+                    if(elapsed>=times.length*1.5){
+                        view.value='side';
+                        stopReview();
+                    }
+                };
             };
             leg.onchange=()=>seek(times[leg.selectedIndex-1]??0);
             review.ontoggle=()=>{if(!review.open)stopReview()};
