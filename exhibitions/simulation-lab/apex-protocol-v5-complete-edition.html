@@ -1268,13 +1268,20 @@
                 </select>
                 <button type="button" id="lab-legacy">Load V2 map</button>
                 <button type="button" id="lab-clear">Clear</button>
-                <canvas width="400" height="400" id="lab-grid" aria-label="Deck plan. Tap to place holograms."></canvas>
+                <label>Layout
+                    <select id="lab-layout">
+                        <option value="single">Single</option>
+                        <option value="mirror">Mirror left / right</option>
+                        <option value="radial">Four-way rotation</option>
+                    </select>
+                </label>
+                <canvas width="400" height="400" id="lab-grid" tabindex="0" aria-label="Deck plan" aria-describedby="lab-help"></canvas>
                 <button type="button" id="lab-undo">Undo</button>
                 <button type="button" id="lab-redo">Redo</button>
                 <button type="button" id="lab-export">Export deck</button>
                 <button type="button" id="lab-import">Import deck</button>
                 <input hidden type="file" id="lab-file" accept=".json,application/json">
-                <p>Tap the deck to place pass-through holograms. Custom decks and votes use a separate practice save.</p>
+                <p id="lab-help">Tap or use arrows and Enter to place holograms. Delete erases. Custom decks and votes use a separate practice save.</p>
                 <output id="lab-status"></output>
                 <button value="apply">Save setup</button>
                 <button value="cancel" formnovalidate>Cancel</button>
@@ -7679,6 +7686,14 @@
             return true;
         }
         const undoDeck=[], redoDeck=[];
+        const layout=document.getElementById('lab-layout');
+        let deckX=0, deckZ=0;
+        function deckPoints(x,z){
+            const points=[[x,z]];
+            if(layout.value==='mirror' && x)points.push([-x,z]);
+            if(layout.value==='radial' && (x||z))points.push([-z,x],[-x,-z],[z,-x]);
+            return points;
+        }
         const mapToggle=document.getElementById('lab-map');
         const deckState=()=>({items:draft,map:mapToggle.checked});
         function changeDeck(items,map=true){
@@ -7713,25 +7728,57 @@
             for(const o of draft){
                 c.fillStyle=colors[o.type];c.fillRect(194+4*o.x,194+4*o.z,12,12);
             }
-            document.getElementById('lab-status').textContent=message || `${draft.length} / 160  ·  Cyan: spawn and first relay`;
+            const editing=document.activeElement===grid;
+            if(editing){
+                c.lineWidth=2;
+                for(const [x,z] of deckPoints(deckX,deckZ)){
+                    c.strokeStyle=x===deckX && z===deckZ?'#fff':'#ffbc76';
+                    c.strokeRect(192+4*x,192+4*z,16,16);
+                }
+                c.lineWidth=1;
+            }
+            const here=draft.find(o=>Math.hypot(deckX-o.x,deckZ-o.z)<=2.9);
+            const hint=editing?`X ${deckX}, Z ${deckZ}: ${here?.type || 'empty'}`:'Cyan: spawn and first relay';
+            document.getElementById('lab-status').textContent=message || `${draft.length} / 160  ·  ${hint}`;
         }
         document.getElementById('btn-lab').onclick=()=>{
             for(const key of ['map','vote','ghost'])document.getElementById('lab-'+key).checked=!!setup[key];
             draft=setup.items.slice();
+            deckX=deckZ=0;
+            layout.value='single';
             undoDeck.length=redoDeck.length=0;
             drawDeck();
             lab.showModal();
+        };
+        function stampDeck(type=document.getElementById('lab-tool').value){
+            const points=deckPoints(deckX,deckZ);
+            const next=draft.filter(o=>!points.some(([x,z])=>Math.hypot(x-o.x,z-o.z)<=2.9));
+            if(type!=='erase')for(const [x,z] of points)next.push({x,z,type});
+            else if(next.length===draft.length)return drawDeck();
+            if(next.length>160)return drawDeck('Not enough room for this layout. Draft unchanged.');
+            changeDeck(next);
+        }
+        grid.onfocus=grid.onblur=()=>drawDeck();
+        grid.onkeydown=e=>{
+            if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Backspace','Delete'].includes(e.key))return;
+            e.preventDefault();
+            if(!e.key.startsWith('Arrow')){
+                if(!e.repeat)stampDeck(['Delete','Backspace'].includes(e.key)?'erase':undefined);
+                return;
+            }
+            const x=deckX+4*((e.key==='ArrowRight')-(e.key==='ArrowLeft'));
+            const z=deckZ+4*((e.key==='ArrowDown')-(e.key==='ArrowUp'));
+            if(Math.hypot(x,z)>48)return drawDeck('Deck edge');
+            deckX=x;deckZ=z;
+            drawDeck();
         };
         grid.onclick=e=>{
             const box=grid.getBoundingClientRect();
             const x=4*Math.round(25*((e.clientX-box.left)/box.width-.5));
             const z=4*Math.round(25*((e.clientY-box.top)/box.height-.5));
             if(Math.hypot(x,z)>48)return;
-            const type=document.getElementById('lab-tool').value;
-            const next=draft.filter(o=>Math.hypot(x-o.x,z-o.z)>2.9);
-            if(type!=='erase')next.push({x,z,type});
-            if(next.length>160)return drawDeck('Deck full. Erase a landmark first.');
-            changeDeck(next);
+            deckX=x;deckZ=z;
+            stampDeck();
         };
         document.getElementById('lab-undo').onclick=()=>rewindDeck(undoDeck,redoDeck);
         document.getElementById('lab-redo').onclick=()=>rewindDeck(redoDeck,undoDeck);
