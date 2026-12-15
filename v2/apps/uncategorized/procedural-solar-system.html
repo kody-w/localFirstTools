@@ -980,6 +980,8 @@
     <dialog id="atlas" aria-labelledby="atlas-title">
         <h2 id="atlas-title"></h2>
         <button id="horizon-toggle" class="secondary" aria-pressed="false">Preview horizon</button>
+        <button id="horizon-record" class="secondary" hidden aria-pressed="false">Record 12s forecast</button>
+        <div id="horizon-status" role="status"></div>
         <canvas id="horizon" width="1024" height="512" hidden aria-label="Illustrated horizon at the selected site"></canvas>
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
         <output id="atlas-readout"></output>
@@ -1495,7 +1497,15 @@
         const elevation = document.getElementById('solar-elevation');
         const horizon = document.getElementById('horizon');
         const horizonToggle = document.getElementById('horizon-toggle');
+        const recordButton=document.getElementById('horizon-record');
+        const recordStatus=document.getElementById('horizon-status');
+        const videoType=window.MediaRecorder && horizon.captureStream &&
+            ['video/webm;codecs=vp8','video/webm','video/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
+        let recording=null;
         function setHorizon(show) {
+            if(!show && recording)stopForecast();
+            recordButton.hidden=!show || !videoType;
+            if(!show)recordStatus.textContent='';
             horizon.hidden = !show;
             atlasMap.hidden = show;
             atlasLight.hidden = show;
@@ -1564,8 +1574,54 @@
         let playingForecast=false,forecastStart=0,nextForecastFrame=0;
         function stopForecast(){
             playingForecast=false;
+            if(recording?.state==='recording')recording.stop();
             forecastPlay.textContent=forecast.valueAsNumber===Number(forecast.max)?'Replay forecast':'Play forecast';
         }
+        recordButton.onclick=()=>{
+            if(recording)return stopForecast();
+            if(horizon.hidden || !videoType)return;
+            const chunks=[];
+            const ext=videoType.startsWith('video/mp4')?'mp4':'webm';
+            const name=`horizon-${currentSeed??'local'}-${focusedAddress()}-${atlasX}-${atlasY}.${ext}`;
+            let stream,timer,failed=false;
+            function release(){
+                clearTimeout(timer);
+                stream?.getTracks().forEach(track=>track.stop());
+                recording=null;
+                recordButton.textContent='Record 12s forecast';
+                recordButton.setAttribute('aria-pressed','false');
+            }
+            try {
+                stream=horizon.captureStream(24);
+                const recorder=new MediaRecorder(stream,{mimeType:videoType});
+                recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+                recorder.onerror=()=>{failed=true};
+                recorder.onstop=()=>{
+                    release();
+                    if(failed || !chunks.length){
+                        recordStatus.textContent='Could not record the horizon.';
+                        return;
+                    }
+                    const link=document.createElement('a');
+                    link.download=name;
+                    link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType||videoType}));
+                    link.click();
+                    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+                    recordStatus.textContent=`Clip ready · ${ext.toUpperCase()}`;
+                };
+                setForecast(0);
+                recorder.start();
+                recording=recorder;
+                forecastPlay.click();
+                recordButton.textContent='Stop & save';
+                recordButton.setAttribute('aria-pressed','true');
+                recordStatus.textContent='Recording the horizon only · pausing saves the clip.';
+                timer=setTimeout(stopForecast,13000);
+            } catch {
+                release();
+                recordStatus.textContent='Video recording unavailable. You can still play the forecast.';
+            }
+        };
         forecastPlay.onclick=()=>{
             if(playingForecast)return stopForecast();
             if(forecast.valueAsNumber===Number(forecast.max))setForecast(0);
