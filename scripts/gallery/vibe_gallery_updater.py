@@ -7,6 +7,28 @@ from datetime import datetime
 import re
 from html.parser import HTMLParser
 
+APEX_PRIMARY = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
+
+
+def prefer_apex_v5(apps):
+    """Promote V5 in an existing grouped catalog without losing the old entry."""
+    for app in apps:
+        for version in app.get("versions", []):
+            if version["path"] == APEX_PRIMARY:
+                for key in ("filename", "path", "title"):
+                    version[key], app[key] = app[key], version[key]
+                return
+
+
+def add_collections(categories, editions):
+    # Curated editions have distinct identities even when their HTML titles match.
+    for key, category in categories.items():
+        apps = [a for a in category["apps"] if "collectionSource" not in a]
+        prefer_apex_v5(apps)
+        apps.extend(a for a in editions if a["category"] == key)
+        category["apps"] = apps
+
+
 # Global date registry - maps filename to createdOn date
 _date_registry = {}
 _date_registry_path = None
@@ -308,7 +330,7 @@ def scan_directories_for_apps(base_path):
     # Skip known non-app directories
     skip_dirs = {
         '.git', 'node_modules', '__pycache__', '.vscode', '.idea',
-        'docs', 'scripts', 'data', '.DS_Store'
+        'docs', 'scripts', 'data', '.DS_Store', 'collections'
     }
 
     for item in root_path.iterdir():
@@ -415,6 +437,8 @@ def update_vibe_gallery_config(base_path):
     }
 
     # Scan for apps
+    editions = [a for c in config["vibeGallery"]["categories"].values()
+                for a in c["apps"] if "collectionSource" in a]
     apps_by_category = scan_directories_for_apps(base_path)
 
     # Update config with discovered apps
@@ -450,7 +474,7 @@ def update_vibe_gallery_config(base_path):
         for canonical_title, variants in grouped_apps.items():
             # Sort variants by filename length (original is usually shortest)
             # or try to find the one without "copy"
-            variants.sort(key=lambda x: len(x["filename"]))
+            variants.sort(key=lambda x: (x["path"] != APEX_PRIMARY, len(x["filename"])))
 
             primary = variants[0]
             if len(variants) > 1:
@@ -461,6 +485,8 @@ def update_vibe_gallery_config(base_path):
             new_apps_list.append(primary)
 
         category["apps"] = sorted(new_apps_list, key=lambda x: (not x.get("featured", False), x["title"]))
+
+    add_collections(config["vibeGallery"]["categories"], editions)
 
     # Write updated config to root directory
     with open(config_path, 'w') as f:
@@ -524,14 +550,16 @@ def update_embedded_manifest(base_path):
     pattern = r'const EMBEDDED_MANIFEST\s*=\s*\[.*?\]\s*;'
     replacement = f'const EMBEDDED_MANIFEST = {manifest_js};'
 
-    new_content = re.sub(pattern, replacement, content, flags=re.DOTALL)
+    new_content, matches = re.subn(pattern, lambda _: replacement, content, flags=re.DOTALL)
+    if not matches:
+        raise ValueError("EMBEDDED_MANIFEST pattern not found in index.html")
 
     if new_content != content:
         with open(index_path, 'w', encoding='utf-8') as f:
             f.write(new_content)
         print(f"✅ Updated EMBEDDED_MANIFEST with {len(compact)} apps")
     else:
-        print("⚠️ EMBEDDED_MANIFEST pattern not found in index.html")
+        print("✅ EMBEDDED_MANIFEST already current")
 
 if __name__ == "__main__":
     # Get the base directory (where this script is located or current directory)

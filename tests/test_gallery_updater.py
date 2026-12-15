@@ -156,3 +156,28 @@ def test_version_grouping(mock_fs):
                 assert app["versions"][0]["filename"] == "test_tool copy.html"
                 
     assert found
+
+
+def test_apex_and_imports_survive_rebuild(mock_fs):
+    primary = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
+    (mock_fs / primary).parent.mkdir(parents=True)
+    for path in (primary, "apex-v3f.html"):
+        (mock_fs / path).write_text("<title>APEX PROTOCOL - Arena Combat</title>")
+    edition = {
+        "title": "APEX PROTOCOL - Arena Combat",
+        "category": "creative_tools",
+        "collectionSource": "sibling/old.html",
+        "path": "https://example.org/old.html",
+        "filename": "old.html",
+    }
+    config = mock_fs / "vibe_gallery_config.json"
+    config.write_text(json.dumps({"vibeGallery": {"categories": {
+        "creative_tools": {"apps": [edition]}
+    }}}))
+    for _ in range(2):
+        vibe_gallery_updater.update_vibe_gallery_config(mock_fs)
+    categories = json.loads(config.read_text())["vibeGallery"]["categories"]
+    apps = [a for category in categories.values() for a in category["apps"]]
+    assert apps.count(edition) == 1
+    apex = next(a for a in apps if a["path"] == primary)
+    assert [v["path"] for v in apex["versions"]] == ["apex-v3f.html"]
