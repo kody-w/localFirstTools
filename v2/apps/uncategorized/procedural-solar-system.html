@@ -992,6 +992,7 @@
     <!-- Data management controls -->
     <div class="data-controls">
         <button id="save-btn" title="Save current system to browser storage" aria-label="Save solar system">Save System</button>
+        <button id="recover-btn" hidden>Restore autosave</button>
         <button id="export-btn" title="Export system as JSON file" aria-label="Export solar system as JSON">Export JSON</button>
         <button id="import-btn" title="Import system from JSON file" aria-label="Import solar system from JSON">Import JSON</button>
         <input type="file" id="import-file" accept=".json" style="display: none;" aria-hidden="true">
@@ -2805,6 +2806,8 @@
             try {
                 const data = getSystemData();
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+                hasUnsavedChanges = false;
+                recovery.hidden = true;
                 showNotification('System saved to browser storage');
             } catch (err) {
                 console.error('Failed to save:', err);
@@ -2821,7 +2824,7 @@
                     if (!validateSystemSchema(data).valid) return false;
                     rebuildFromData(current ? data : sanitizeImportedData(data));
                     showNotification('System loaded from browser storage');
-                    return true;
+                    return data;
                 }
             } catch (err) {
                 console.error('Failed to load:', err);
@@ -2951,6 +2954,7 @@
                     data = sanitizeImportedData(data);
 
                     rebuildFromData(data);
+                    markChanged();
                     showNotification('System imported successfully');
                     announce('Solar system imported successfully');
 
@@ -3183,6 +3187,7 @@
                 data.isAutosave = true;
                 data.autosaveTimestamp = Date.now();
                 localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
+                hasUnsavedChanges = false;
                 console.log('Autosaved at', new Date().toLocaleTimeString());
             } catch (err) {
                 console.error('Autosave failed:', err);
@@ -3196,29 +3201,37 @@
 
         function markChanged() {
             hasUnsavedChanges = true;
+            recovery.hidden = true;
         }
 
-        // Check for autosave on load
-        function checkAutosave() {
+        const recovery = document.getElementById('recover-btn');
+        function checkAutosave(manualTimestamp) {
             try {
-                const autosaved = localStorage.getItem(AUTOSAVE_KEY);
-                if (autosaved) {
-                    const autoData = JSON.parse(autosaved);
-                    const autoTime = new Date(autoData.autosaveTimestamp).toLocaleString();
-                    if (confirm(`Autosaved system found from ${autoTime}.\n\nRestore autosave? Click Cancel to use last manual save instead.`)) {
-                        rebuildFromData(autoData);
-                        showNotification('Autosave restored');
-                        return true;
-                    }
-                }
+                const data = JSON.parse(localStorage.getItem(AUTOSAVE_KEY));
+                if (!data || !Number.isFinite(data.autosaveTimestamp) || !validateSystemSchema(data).valid) return;
+                if (!data.planets.every(p => Number.isFinite(p.angle) && Array.isArray(p.moons) &&
+                    p.moons.every(m => m?.data && [m.angle,m.dist,m.speed].every(Number.isFinite)))) return;
+                if (manualTimestamp >= data.autosaveTimestamp) return;
+                const time = new Date(data.autosaveTimestamp).toLocaleString();
+                recovery.title = `Restore ${data.star.systemName} from ${time}. Your manual save will stay intact.`;
+                recovery.textContent = `Restore ${data.seed == null ? 'autosave' : 'seed ' + data.seed}`;
+                recovery.hidden = false;
+                recovery.onclick = () => {
+                    rebuildFromData(sanitizeImportedData(data));
+                    recovery.hidden = true;
+                    showNotification('Autosave restored. Save System to keep it as your manual save.');
+                };
             } catch (err) {
                 console.error('Autosave check failed:', err);
             }
-            return false;
         }
 
         // Start autosave system
         startAutosave();
+        window.addEventListener('pagehide', autosaveSystem);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) autosaveSystem();
+        });
 
         // Mark changes on generation
         document.getElementById('generate-btn').addEventListener('click', markChanged);
@@ -3296,7 +3309,11 @@
         camera.lookAt(0, 0, 0);
         const requestedSeed = new URLSearchParams(location.search).get('seed');
         if (/^\d{1,15}$/.test(requestedSeed)) generateSystem(Number(requestedSeed));
-        else if (!loadSystem()) generateSystem();
+        else {
+            const manual = loadSystem();
+            if (!manual) generateSystem();
+            checkAutosave(Date.parse(manual?.timestamp) || 0);
+        }
         animate();
 
     </script>
