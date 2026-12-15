@@ -570,7 +570,7 @@ function initGame(seed){
   newFloor();state='playing';
 }
 function newFloor(){
-  lastPTile=[-1,-1];trail=[];
+  lastPTile=[-1,-1];setTrail([]);
   layoutState=(runSeed^Math.imul(floor,0x9e3779b9))>>>0;
   const{g,floors,stair}=genCave();
   map=g;revealed=Array.from({length:MAP_H},()=>new Uint8Array(MAP_W));
@@ -647,8 +647,8 @@ function update(dt){
     revealFOV();
     if(trail.length){
       const [x,y]=trail[0];
-      trail=routeTo(x,y);
-      if(trail.length===1){trail=[];addMsg('Waypoint reached','#7ff')}
+      setTrail(routeTo(x,y));
+      if(trail.length===1){setTrail([]);addMsg('Waypoint reached','#7ff')}
     }
   }
 
@@ -792,9 +792,35 @@ function rockAtlas(){
     image.data[idx+3]=255;
   }
   ctx.putImageData(image,0,0);
-  return atlas;
+  return {atlas,pixels:image.data};
 }
 const stone=rockAtlas();
+const ground=document.createElement('canvas');
+ground.width=NUM_RAYS;ground.height=SH/4;
+const groundCtx=ground.getContext('2d'),groundImage=groundCtx.createImageData(ground.width,ground.height);
+function renderGround(dirX,dirY,planeX,planeY,lightR){
+  const pixels=groundImage.data;
+  for(let row=0;row<ground.height;row++){
+    const depth=SH/2/(2*row+1);
+    const light=Math.max(0,1-depth/lightR);
+    const dx=2*depth*planeX/NUM_RAYS,dy=2*depth*planeY/NUM_RAYS;
+    let x=player.x+depth*(dirX-planeX),y=player.y+depth*(dirY-planeY);
+    for(let col=0;col<NUM_RAYS;col++,x+=dx,y+=dy){
+      const index=(row*NUM_RAYS+col)*4;
+      const u=Math.floor(x*64),v=Math.floor(y*64);
+      const sample=4*((u&1023)+1024*(v&127));
+      const gravel=stone.pixels[sample]*light*.54;
+      const marked=light>0 && trail.length && x>=0 && x<MAP_W && y>=0 && y<MAP_H &&
+        trailCells[Math.floor(y)*MAP_W+Math.floor(x)] && ((u&63)-32)**2+((v&63)-32)**2<90;
+      pixels[index]=7+gravel;
+      pixels[index+1]=marked?100+150*light:7+gravel*.89;
+      pixels[index+2]=marked?125+125*light:15+gravel*.83;
+      pixels[index+3]=255;
+    }
+  }
+  groundCtx.putImageData(groundImage,0,0);
+  cx.drawImage(ground,0,SH/2,SW,SH/2);
+}
 
 function render(){
   const halfH=SH/2;
@@ -815,18 +841,7 @@ function render(){
   // ===== FLOOR & CEILING (batched for performance) =====
   // Dark ceiling base
   cx.fillStyle='#020206';cx.fillRect(0,0,SW,halfH);
-  // Dark floor base
-  cx.fillStyle='#050510';cx.fillRect(0,halfH,SW,halfH);
-
-  // Floor scanlines batched (every 2px)
-  for(let y=halfH;y<SH;y+=2){
-    const p=y-halfH+1;
-    const rowD=halfH/p;
-    const l=clamp(1-rowD/lightR,.005,.38)*torchFlicker;
-    const r=lerp(3,35,l)|0,g=lerp(3,28,l)|0,b=lerp(5,22,l)|0;
-    cx.fillStyle=`rgb(${r},${g},${b})`;
-    cx.fillRect(0,y,SW,2);
-  }
+  renderGround(dirX,dirY,planeX,planeY,lightR);
   // Ceiling warm glow (batched every 3px)
   for(let y=halfH-1;y>=0;y-=3){
     const p=halfH-y;
@@ -855,7 +870,7 @@ function render(){
     // Crop the projected face at close range rather than stretching its texture.
     const top=Math.max(0,(.5-halfH/wallH)*128);
     cx.globalAlpha=1;
-    cx.drawImage(stone,column,top,1,128-top*2,i*STRIP_W,ds,STRIP_W,h);
+    cx.drawImage(stone.atlas,column,top,1,128-top*2,i*STRIP_W,ds,STRIP_W,h);
     cx.globalAlpha=1-clamp((1-d/lightR)*torchFlicker*(s ? .75 : 1),.035,1);
     cx.fillRect(i*STRIP_W,ds,STRIP_W,h);
   }
@@ -1064,6 +1079,12 @@ function renderMinimap(){
 
 const survey=document.getElementById('survey'),note=document.getElementById('route-note');
 let trail=[],surveyBox;
+const trailCells=new Uint8Array(MAP_W*MAP_H);
+function setTrail(path){
+  trail=path;
+  trailCells.fill(0);
+  for(const [x,y] of trail)trailCells[y*MAP_W+x]=1;
+}
 function routeTo(x,y){
   if(!revealed[y]?.[x]||map[y][x]===T_WALL)return [];
   const d=dijkstra(Math.floor(player.x),Math.floor(player.y),true);
@@ -1108,9 +1129,9 @@ survey.onclick=e=>{
   const {s,ox,oy}=surveyBox,r=survey.getBoundingClientRect();
   const path=routeTo(Math.floor(((e.clientX-r.left)*800/r.width-ox)/s),Math.floor(((e.clientY-r.top)*600/r.height-oy)/s));
   if(path.length<2){note.textContent='Choose another explored passage connected to your position.';return}
-  trail=path;drawSurvey();
+  setTrail(path);drawSurvey();
 };
-document.getElementById('clear-route').onclick=()=>{trail=[];drawSurvey()};
+document.getElementById('clear-route').onclick=()=>{setTrail([]);drawSurvey()};
 
 // ===== INPUT =====
 function clearInputs(){
