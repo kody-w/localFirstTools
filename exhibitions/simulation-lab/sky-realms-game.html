@@ -403,6 +403,8 @@
         #flight-review { margin:12px 0; color:#a4fff3; font-size:14px }
         #flight-review summary { cursor:pointer; padding:8px }
         #flight-map { width:100%; background:#051020; border-radius:12px }
+        #flight-film { width:100%; border-radius:12px; transform:scaleY(-1) }
+        #review-view { margin-bottom:8px; padding:6px; color:white; background:#102845; border-radius:8px }
         #flight-scrub { width:100%; accent-color:#62fff4; cursor:ew-resize; min-height:32px }
         #review-controls { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px }
         #review-controls select { flex:1; color:white; background:#102845; border:1px solid #86e3eb; border-radius:10px; min-height:40px }
@@ -494,6 +496,12 @@
                     <p></p>
                     <details id="flight-review" hidden>
                         <summary>Review flight path</summary>
+                        <select id="review-view" aria-label="Replay camera" hidden>
+                            <option value="map">Overhead map</option>
+                            <option value="chase">3D · Chase</option>
+                            <option value="side">3D · Wing view</option>
+                        </select>
+                        <canvas id="flight-film" width="560" height="350" aria-label="3D flight replay" hidden></canvas>
                         <canvas id="flight-map" width="560" height="560" aria-label="Race paths from above, north up"></canvas>
                         <input id="flight-scrub" type="range" min="0" max="1000" aria-label="Review race time">
                         <div id="review-controls">
@@ -1902,6 +1910,66 @@
             advanceReview=null;
             reviewPlay.textContent='Play';
         }
+        let renderFlightFilm;
+        function createFlightFilm(canvas){
+            const {width,height}=canvas;
+            const lens=new THREE.PerspectiveCamera(53,width/height,.1,1000);
+            const target=new THREE.WebGLRenderTarget(width,height);
+            const context=canvas.getContext('2d'),image=context.createImageData(width,height);
+            const pixels=new Uint8Array(image.data.buffer);
+            const hidden=[guide,previewGate,scene.getObjectByName('Cloud Run exit'),scene.getObjectByName('Wingtip trails')];
+            const behind=new THREE.Vector3();
+            return (side,leg,time,pilot,ghost)=>{
+                const objects=[player,gate,pacePilot,...hidden].filter(Boolean);
+                const saved=objects.map(o=>[o,o.visible,o.position.clone(),o.quaternion.clone(),o.wings?.[1].rotation.y]);
+                const previous=renderer.getRenderTarget();
+                const glow=pacePilot?.children[0].material;
+                const opacity=glow?.opacity;
+                function pose(rig,{point,yaw,boost}){
+                    rig.visible=true;
+                    rig.position.copy(point);
+                    rig.rotation.set(0,yaw,0);
+                    sweepWings(rig,boost);
+                }
+                try{
+                    for(const o of hidden)o.visible=false;
+                    pose(player,pilot);
+                    if(pacePilot){
+                        if(ghost){
+                            pose(pacePilot,ghost);
+                            glow.opacity=Math.min(.58,pilot.point.distanceTo(ghost.point)*.22);
+                        }
+                        else pacePilot.visible=false;
+                    }
+                    const angle=pilot.yaw+(side?1.32:0);
+                    behind.set(Math.sin(angle),side?.23:.42,Math.cos(angle));
+                    lens.position.copy(pilot.point).addScaledVector(behind,side?10:8);
+                    lens.lookAt(pilot.point);
+                    if(!side)lens.rotateX(.16);
+                    const [x,y,z]=flightPath[leg];
+                    gate.position.set(x,y+22,z);
+                    gate.lookAt(lens.position);
+                    flightFrame(leg,time);
+                    spinStations(time);
+                    renderer.setRenderTarget(target);
+                    renderer.render(scene,lens);
+                    renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
+                    context.putImageData(image,0,0);
+                }finally{
+                    renderer.setRenderTarget(previous);
+                    if(glow)glow.opacity=opacity;
+                    for(const [o,visible,position,rotation,wing] of saved){
+                        o.visible=visible;
+                        o.position.copy(position);
+                        o.quaternion.copy(rotation);
+                        if(wing!==undefined)sweepWings(o,wing!==0);
+                    }
+                    spinStations(flightTime);
+                    flightFrame(flightIndex-1,flightTime);
+                    scene.updateMatrixWorld(true);
+                }
+            };
+        }
         function prepareRaceReview(at,times){
             const review=document.getElementById('flight-review');
             const scrub=document.getElementById('flight-scrub');
@@ -1910,6 +1978,9 @@
             document.getElementById('practice-flight').hidden=!islandFlight;
             leg.replaceChildren(...Array.from(lapSectors.querySelectorAll('tbody th'),heading=>new Option('To '+heading.textContent)));
             const c=document.getElementById('flight-map').getContext('2d');
+            const view=document.getElementById('review-view'),film=document.getElementById('flight-film');
+            view.hidden=!islandFlight;
+            view.value='map';
             const track=islandFlight?flightTrack:lap.points;
             review.hidden=track.length<2;
             if(review.hidden)return;
@@ -1926,18 +1997,26 @@
             review.querySelector('summary').textContent=islandFlight?'Review flight path':'Review lap path';
             review.open=false;
             let time=at;
-            function drawPath(points,time,color,width){
-                c.beginPath();
-                for(const [,x,z] of points)c.lineTo(mapX(x),mapZ(z));
-                c.strokeStyle=color;c.lineWidth=width;c.stroke();
+            function sample(points,time){
                 const index=points.findIndex(p=>p[0]>=time);
                 const end=index<0?points.at(-1):points[index];
                 const start=index>0?points[index-1]:end;
                 const fraction=start===end?0:(time-start[0])/(end[0]-start[0]);
                 const point=new THREE.Vector3(start[1],start[3]??3,start[2]).lerp(new THREE.Vector3(end[1],end[3]??3,end[2]),fraction);
+                if(points.length<2||!islandFlight)return {point,yaw:0,boost:false};
+                let i=index<0?points.length-1:Math.max(1,index);
+                const a=points[i-1],b=points[i];
+                const boost=Math.hypot(b[1]-a[1],b[2]-a[2])>45*(b[0]-a[0]);
+                while(i>1&&points[i-1][1]===b[1]&&points[i-1][2]===b[2])i--;
+                const yaw=Math.atan2(points[i-1][1]-b[1],points[i-1][2]-b[2]);
+                return {point,yaw,boost};
+            }
+            function drawPath(points,point,color,width){
+                c.beginPath();
+                for(const [,x,z] of points)c.lineTo(mapX(x),mapZ(z));
+                c.strokeStyle=color;c.lineWidth=width;c.stroke();
                 c.beginPath();c.arc(mapX(point.x),mapZ(point.z),width+5,0,2*Math.PI);
                 c.fillStyle=color;c.fill();
-                return point;
             }
             function draw(time){
                 scrub.value=1000*time/duration;
@@ -1951,8 +2030,16 @@
                     const label=islandFlight?(i===5?'H':String(i+1)):(i?String(i):'F');
                     c.fillStyle='#ffda81';c.fillText(label,mapX(x)+(islandFlight?0:x>0?22:-22),mapZ(z)-16);
                 });
-                const ghost=other&&drawPath(other,time,'#ff98ed',9);
-                const pilot=drawPath(track,time,'#62fff4',4);
+                const referencePose=other&&sample(other,time),pilotPose=sample(track,time);
+                const ghost=referencePose?.point,pilot=pilotPose.point;
+                film.hidden=view.value==='map';
+                c.canvas.hidden=!film.hidden;
+                if(!film.hidden){
+                    if(!renderFlightFilm)renderFlightFilm=createFlightFilm(film);
+                    renderFlightFilm(view.value==='side',leg.selectedIndex,time,pilotPose,referencePose);
+                }
+                if(ghost)drawPath(other,ghost,'#ff98ed',9);
+                drawPath(track,pilot,'#62fff4',4);
                 let text=`${time.toFixed(2)}s · You (cyan) ${pilot.y.toFixed(1)}m high`;
                 if(ghost)text+=` · ${opponent} (pink) ${ghost.y.toFixed(1)}m high${time>=other.at(-1)[0]?' (finished)':''} · ${pilot.distanceTo(ghost).toFixed(1)}m apart`;
                 document.getElementById('flight-position').textContent=text;
@@ -1964,6 +2051,7 @@
                 draw(time);
             }
             scrub.oninput=()=>seek(duration*(scrub.valueAsNumber/1000));
+            view.onchange=()=>draw(time);
             leg.onchange=()=>seek(times[leg.selectedIndex-1]??0);
             review.ontoggle=()=>{if(!review.open)stopReview()};
             reviewPlay.onclick=()=>{
