@@ -1414,15 +1414,39 @@
             c.fillStyle=tint;c.textAlign='center';c.font='bold 24px system-ui';
             c.fillText(`${name} · ${(cm/100).toFixed(1)}m`,cx,33,width-12);
         }
+        function playDrive(first,last,loop,cursor,draw){
+            if(driveFrame!==null)return pauseDrive();
+            if(cursor>=last)cursor=first;
+            let previous=performance.now();
+            drivePlay.textContent='Pause';
+            function advance(now){
+                if(gameState!=='gameover'||!document.getElementById('sectors').open||document.hidden)return pauseDrive();
+                cursor+=Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000;
+                cursor=loop?first+(cursor-first)%(last-first+1):Math.min(last,cursor);
+                previous=Math.max(previous,now);
+                draw(cursor);
+                if(!loop&&cursor>=last)return pauseDrive();
+                driveFrame=requestAnimationFrame(advance);
+            }
+            driveFrame=requestAnimationFrame(advance);
+        }
         function reviewDrive(index){
             pauseDrive();
             const panel=document.getElementById('driveReview');
+            if(distance<1000){
+                panel.hidden=drive.length<2||drive.length!==Math.round(raceTime/FRAME_DURATION)+1;
+                if(!panel.hidden)reviewCrash();
+                return;
+            }
             panel.hidden=!validDrive(drive,raceTime/1000);
             if(panel.hidden)return;
             const slider=document.getElementById('driveMetres');
             const c=document.getElementById('driveMap').getContext('2d');
             const full=document.getElementById('driveFull');
             const view=document.getElementById('driveView');
+            view.hidden=false;
+            slider.setAttribute('aria-label','Review distance in metres');
+            document.getElementById('driveStart').textContent='From start';
             const mapLabel='Driving lines from start to finish. Left edge of road at top, right at bottom.';
             let roadView=false,lastDraw;
             function updateView(){
@@ -1451,7 +1475,7 @@
                 return tick;
             }
             let last=Math.max(run.length,other?.length||0)-1;
-            let cursor=0,previous=0;
+            let cursor=0;
             function draw(at){
                 lastDraw=at;
                 const cm=at===undefined?slider.valueAsNumber*100:run[Math.min(at,run.length-1)][0];
@@ -1501,23 +1525,10 @@
                 document.getElementById('driveReadout').textContent=text;
                 slider.setAttribute('aria-valuetext',text);
             }
-            function advance(now){
-                if(gameState!=='gameover'||!document.getElementById('sectors').open||document.hidden)return pauseDrive();
-                cursor+=Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000;
-                if(sector!==null)cursor%=last+1;
-                else cursor=Math.min(last,cursor);
-                previous=Math.max(previous,now);
-                draw(Math.floor(cursor));
-                if(sector===null&&cursor>=last)return pauseDrive();
-                driveFrame=requestAnimationFrame(advance);
-            }
-            drivePlay.onclick=()=>{
-                if(driveFrame!==null)return pauseDrive();
-                if(cursor>=last)cursor=0;
-                previous=performance.now();
-                drivePlay.textContent='Pause';
-                driveFrame=requestAnimationFrame(advance);
-            };
+            drivePlay.onclick=()=>playDrive(0,last,sector!==null,cursor,t=>{
+                cursor=t;
+                draw(Math.floor(t));
+            });
             document.getElementById('driveStart').onclick=()=>{
                 pauseDrive();
                 cursor=0;
@@ -1566,11 +1577,42 @@
             slider.oninput=()=>{pauseDrive();draw()};
             selectSector(null);
         }
+        function reviewCrash(){
+            const slider=document.getElementById('driveMetres');
+            const c=document.getElementById('driveMap').getContext('2d');
+            const start=document.getElementById('driveStart');
+            const last=drive.length-1,first=Math.max(0,last-3*TARGET_FPS);
+            document.getElementById('driveFull').hidden=true;
+            document.getElementById('driveView').hidden=true;
+            c.canvas.height=420;
+            c.canvas.setAttribute('aria-label','Final approach to the crash with recorded obstacles');
+            slider.min=first;
+            slider.max=last;
+            slider.setAttribute('aria-label','Review final seconds before crash');
+            let cursor=last;
+            function draw(tick){
+                slider.value=tick;
+                drawRoadReplay(c,drive,tick,360,720,'#6fffe5','You',hazards,0);
+                const text=`${(tick/TARGET_FPS).toFixed(2)}s · ${(drive[tick][0]/100).toFixed(1)}m · `+
+                    (tick===last?'Impact':`${((last-tick)/TARGET_FPS).toFixed(2)}s to impact`);
+                document.getElementById('driveReadout').textContent=text;
+                slider.setAttribute('aria-valuetext',text);
+            }
+            drivePlay.onclick=()=>playDrive(first,last,false,cursor,t=>{
+                cursor=t;
+                draw(Math.floor(t));
+            });
+            start.textContent='Before impact';
+            start.onclick=()=>{pauseDrive();cursor=first;draw(first);drivePlay.click()};
+            slider.oninput=()=>{pauseDrive();cursor=slider.valueAsNumber;draw(cursor)};
+            draw(last);
+        }
         function showSectors() {
             const panel = document.getElementById('sectors');
             panel.open = false;
-            panel.hidden = !sprintDate || !splits.length;
+            panel.hidden = !sprintDate || (!splits.length&&drive.length<2);
             if (panel.hidden) return;
+            panel.querySelector('table').hidden=!splits.length;
             const body = panel.querySelector('tbody');
             body.replaceChildren();
             const sector = (times,i)=>Math.round((times[i]-(times[i-1] || 0))*TARGET_FPS);
@@ -1598,6 +1640,10 @@
             });
             const index = lost ? retry : fastest;
             reviewDrive(index);
+            if(distance<1000&&!document.getElementById('driveReview').hidden){
+                panel.querySelector('summary').textContent=`Review crash · ${distance.toFixed(1)}m`;
+                return;
+            }
             const range = `${index*100}–${(index+1)*100}m`;
             panel.querySelector('summary').textContent = lost ?
                 `Most time lost: ${range} · +${seconds(lost)}` :
