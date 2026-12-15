@@ -1396,7 +1396,7 @@
                         Stay within 3 m from arena spawn. Only pinned courses keep a personal best.
                     </div>
                 </div>
-                <button type="button" id="lab-open-route">Preview route JSON or Sky Realms race PNG</button>
+                <button type="button" id="lab-open-route">Preview route JSON or Apex / Sky Realms race PNG</button>
                 <select id="sky-series" hidden aria-label="Preview a Skyport ghost"></select>
                 <input hidden type="file" id="lab-route-file" accept=".json,application/json,.png,image/png">
                 <button type="button" id="lab-undo">Undo</button>
@@ -1521,6 +1521,7 @@
                 <button type="button" id="twin-next" hidden></button>
                 <button type="button" id="race-trace">Race my run</button>
                 <button type="button" id="save-trace">Export my ghost</button>
+                <button type="button" id="save-trace-card">Save my line as race PNG</button>
             </section>
             <button class="menu-button selected" id="btn-retry" tabindex="1">RETRY</button>
             <button class="menu-button" id="btn-menu" tabindex="2">MAIN MENU</button>
@@ -8940,20 +8941,30 @@
         document.getElementById('lab-chase').onclick=()=>{
             if(previewName==='File'&&previewRoute.length)startChase(previewRoute===drawnCourse?previewRoute.slice():previewRoute);
         };
-        async function skyCard(file){
-            const header=await file.slice(0,256*1024+64).arrayBuffer();
-            const view=new DataView(header),length=view.getUint32(33)+4;
-            if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
-                view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
-                length+41>header.byteLength)return null;
-            const payload=new Uint8Array(header,37,length);
+        const traceKey='tEXtStormlineTrace\0';
+        function traceCRC(payload){
             let crc=-1;
             for(const byte of payload){
                 crc^=byte;
                 for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
             }
-            const key='tEXtSkyRealmsGhost\0',text=new TextDecoder().decode(payload);
-            if(view.getUint32(37+length)!==((crc^-1)>>>0)||!text.startsWith(key))return null;
+            return (crc^-1)>>>0;
+        }
+        async function raceCard(file){
+            const header=await file.slice(0,512*1024+64).arrayBuffer();
+            const view=new DataView(header),length=view.getUint32(33)+4;
+            if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                length+41>header.byteLength)return null;
+            const payload=new Uint8Array(header,37,length);
+            if(view.getUint32(37+length)!==traceCRC(payload))return null;
+            const text=new TextDecoder().decode(payload);
+            if(text.startsWith(traceKey)&&length<=512*1024+traceKey.length){
+                const data=JSON.parse(text.slice(traceKey.length));
+                return data?.format==='stormline-trace-v1'?data:null;
+            }
+            const key='tEXtSkyRealmsGhost\0';
+            if(!text.startsWith(key)||length>256*1024+key.length)return null;
             const data=JSON.parse(text.slice(key.length));
             return skyFormats.includes(data?.format)?data:null;
         }
@@ -8965,12 +8976,12 @@
             let data;
             const card=file.type==='image/png'||/\.png$/i.test(file.name);
             if(card){
-                try{data=await skyCard(file)}catch{}
+                try{data=await raceCard(file)}catch{}
             }else if(file.size<=768*1024){
                 try {data=JSON.parse(await file.text())} catch {}
             }
             if(!lab.open || before!==previewRoute)return;
-            if(card&&!data)return drawDeck('Use an original Sky Realms race PNG. Preview unchanged.');
+            if(card&&!data)return drawDeck('Use an original Apex or Sky Realms race PNG. Preview unchanged.');
             if(data?.format==='sky-twin-v1'){
                 const {stages}=data;
                 if(!validSkySeries(stages))return drawDeck('Incomplete Twin Circuit series. Preview unchanged.');
@@ -8992,6 +9003,18 @@
             previewRouteData(data);
         };
         function previewRouteData(data){
+            if(data?.format==='stormline-trace-v1'){
+                const {frames,legs}=data;
+                if(!validRoute(frames)||frames[0].t!==0||frames.at(-1).t<.1||frames.at(-1).t>180||
+                    !Array.isArray(legs)||legs.length<2||legs.length>70||legs[0]!==0||legs.at(-1)!==frames.at(-1).t||
+                    !legs.every((t,i)=>Number.isFinite(t)&&(!i||t>legs[i-1]))){
+                    return drawDeck('Invalid Apex race card. Preview unchanged.');
+                }
+                skyLegs.set(frames,legs.map((t,i)=>({t,cue:`Leg ${i+1}`})));
+                showRoute(frames,'File',0);
+                sketchMode(false);
+                return drawDeck(`Apex ghost · ${legs.length-1} legs · ${legs.at(-1).toFixed(2)}s. Time trial follows the cyan line. Saved runs unchanged.`);
+            }
             const sky=skyFormats.includes(data?.format)?skyCircuitRoute(data):null;
             const frames=sky?sky.frames:Array.isArray(data)?data:data?.format==='stormline-route-v1'?data.frames:null;
             if(!validRoute(frames) || !Number.isFinite(frames.at(-1).t-frames[0].t)){
@@ -9610,7 +9633,14 @@
                 document.getElementById('btn-lab').click();
                 document.getElementById(location.hash==='#daily-circuit'?'lab-daily':'lab-sprint').focus();
             }
-            if(skyTransfer!==null){
+            if(traceTransfer!==null){
+                document.getElementById('btn-lab').click();
+                let data;
+                if(traceTransfer.length<=699052)try{data=JSON.parse(atob(traceTransfer))}catch{}
+                traceTransfer=null;
+                if(data?.format==='stormline-trace-v1')previewRouteData(data);
+                else drawDeck('Invalid Apex transfer. Choose an original race PNG.');
+            }else if(skyTransfer!==null){
                 const payload=skyTransfer;
                 skyTransfer=null;
                 document.getElementById('btn-lab').click();
@@ -9629,7 +9659,8 @@
 
         let sprintOpened=false;
         let skyTransfer=location.hash.startsWith('#sky-lap=')?location.hash.slice(9):null;
-        if(skyTransfer!==null){
+        let traceTransfer=location.hash.startsWith('#apex-line=')?location.hash.slice(11):null;
+        if(skyTransfer!==null||traceTransfer!==null){
             try {history.replaceState(null,'',location.pathname+location.search)} catch {}
         }
         function startGame(checkpoint = null) {
@@ -10187,6 +10218,52 @@
                 }
             };
         }
+        document.getElementById('save-trace-card').onclick=()=>{
+            const duration=sprintTrace.at(-1)?.t;
+            const legs=sprintLegs.map(frame=>frame.t);
+            const payload=new TextEncoder().encode(traceKey+JSON.stringify({format:'stormline-trace-v1',frames:sprintTrace,legs}));
+            if(!validRoute(sprintTrace)||duration!==legs.at(-1)||payload.length>512*1024+traceKey.length){
+                clipNote.textContent='This run cannot fit a card. Try exporting the ghost instead.';
+                return;
+            }
+            const sheet=document.createElement('canvas');
+            sheet.width=1080;sheet.height=760;
+            const c=sheet.getContext('2d');
+            c.fillStyle='#06101d';c.fillRect(0,0,1080,760);
+            c.fillStyle='#62fff4';c.font='bold 37px monospace';
+            c.fillText(`APEX  /  CHASE MY LINE     ${duration.toFixed(2)}s  /  ${legs.length-1} LEGS`,32,57,1016);
+            const {image,transform}=buildTraceLayer({width:1016,height:420,clientWidth:1016,clientHeight:420});
+            c.save();c.translate(32,88);
+            for(let x=0;x<1016;x+=40)for(let y=0;y<420;y+=40){
+                c.fillStyle='#295066';c.fillRect(x,y,2,2);
+            }
+            c.drawImage(image,0,0);
+            for(const t of legs){
+                const [x,,z]=sampleRoute(sprintTrace,t);
+                const p=transform.transformPoint({x,y:z});
+                c.fillStyle='#62fff4';c.beginPath();c.arc(p.x,p.y,6,0,Math.PI*2);c.fill();
+            }
+            c.restore();
+            c.font='bold 25px monospace';c.fillStyle='#ff9afa';
+            c.fillText('CYAN: MY ROUTE    /    PINK: ORIGINAL RUNNER',32,552);
+            const chart=document.createElement('canvas');
+            chart.width=1016;chart.height=68;
+            paintContact(chart,reviewTime.valueAsNumber,duration,contacts,sprintLegs);
+            c.drawImage(chart,32,578);
+            c.fillStyle='#ffcc72';c.fillText('CONTACT WITH RUNNER    /    AMBER: OUTSIDE 3 M',32,678);
+            c.fillStyle='#e2eeff';c.fillText('ARENA LAB  >  OPEN ROUTE PNG  >  TIME TRIAL',32,730);
+            const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
+            view.setUint32(0,payload.length-4);
+            chunk.set(payload,4);view.setUint32(payload.length+4,traceCRC(payload));
+            sheet.toBlob(blob=>{
+                if(!blob){clipNote.textContent='PNG unavailable. Export the ghost instead.';return}
+                const link=document.createElement('a');
+                link.href=URL.createObjectURL(new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:'image/png'}));
+                link.download=`apex-${duration.toFixed(2)}s.png`;
+                link.click();
+                setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+            });
+        };
         function buildTraceLayer(canvas){
             const image=document.createElement('canvas');
             image.width=canvas.width;
