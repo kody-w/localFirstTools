@@ -1269,6 +1269,11 @@
                 <button type="button" id="lab-legacy">Load V2 map</button>
                 <button type="button" id="lab-clear">Clear</button>
                 <canvas width="400" height="400" id="lab-grid" aria-label="Deck plan. Tap to place holograms."></canvas>
+                <button type="button" id="lab-undo">Undo</button>
+                <button type="button" id="lab-redo">Redo</button>
+                <button type="button" id="lab-export">Export deck</button>
+                <button type="button" id="lab-import">Import deck</button>
+                <input hidden type="file" id="lab-file" accept=".json,application/json">
                 <p>Tap the deck to place pass-through holograms. Custom decks and votes use a separate practice save.</p>
                 <output id="lab-status"></output>
                 <button value="apply">Save setup</button>
@@ -7644,7 +7649,7 @@
         }
         function validDeck(items){
             return Array.isArray(items) && items.length<=160 && items.every(o=>
-                o && Object.hasOwn(colors,o.type) && Number.isFinite(o.x) && Number.isFinite(o.z)
+                o && typeof o.type==='string' && Object.hasOwn(colors,o.type) && Number.isFinite(o.x) && Number.isFinite(o.z)
                 && Math.hypot(o.x,o.z)<=48);
         }
         function validRoute(frames){
@@ -7673,7 +7678,28 @@
             catch { return false; }
             return true;
         }
+        const undoDeck=[], redoDeck=[];
+        const mapToggle=document.getElementById('lab-map');
+        const deckState=()=>({items:draft,map:mapToggle.checked});
+        function changeDeck(items,map=true){
+            undoDeck.push(deckState());
+            if(undoDeck.length>60)undoDeck.shift();
+            redoDeck.length=0;
+            draft=items;
+            mapToggle.checked=map;
+            drawDeck();
+        }
+        function rewindDeck(from,to){
+            if(!from.length)return;
+            to.push(deckState());
+            const previous=from.pop();
+            draft=previous.items;
+            mapToggle.checked=previous.map;
+            drawDeck();
+        }
         function drawDeck(message=''){
+            document.getElementById('lab-undo').disabled=!undoDeck.length;
+            document.getElementById('lab-redo').disabled=!redoDeck.length;
             const c=grid.getContext('2d');
             c.fillStyle='#06101d'; c.fillRect(0,0,400,400);
             c.strokeStyle='#1d3e54';
@@ -7692,6 +7718,7 @@
         document.getElementById('btn-lab').onclick=()=>{
             for(const key of ['map','vote','ghost'])document.getElementById('lab-'+key).checked=!!setup[key];
             draft=setup.items.slice();
+            undoDeck.length=redoDeck.length=0;
             drawDeck();
             lab.showModal();
         };
@@ -7704,17 +7731,39 @@
             const next=draft.filter(o=>Math.hypot(x-o.x,z-o.z)>2.9);
             if(type!=='erase')next.push({x,z,type});
             if(next.length>160)return drawDeck('Deck full. Erase a landmark first.');
-            draft=next;
-            document.getElementById('lab-map').checked=true;
-            drawDeck();
+            changeDeck(next);
         };
-        document.getElementById('lab-clear').onclick=()=>{draft=[];drawDeck()};
+        document.getElementById('lab-undo').onclick=()=>rewindDeck(undoDeck,redoDeck);
+        document.getElementById('lab-redo').onclick=()=>rewindDeck(redoDeck,undoDeck);
+        document.getElementById('lab-clear').onclick=()=>changeDeck([],mapToggle.checked);
+        const deckFile=document.getElementById('lab-file');
+        document.getElementById('lab-import').onclick=()=>deckFile.click();
+        deckFile.onchange=async()=>{
+            const [file]=deckFile.files;
+            deckFile.value='';
+            if(!file)return;
+            if(file.size>65536)return drawDeck('Deck exceeds 64 KB. Draft unchanged.');
+            const before=draft;
+            let data;
+            try { data=JSON.parse(await file.text()); } catch {}
+            if(!lab.open || draft!==before)return;
+            const items=Array.isArray(data)?data:data?.format==='stormline-deck-v1'?data.items:null;
+            if(!validDeck(items))return drawDeck('Invalid deck. Draft unchanged.');
+            changeDeck(items.map(({type,x,z})=>({type,x,z})));
+        };
+        document.getElementById('lab-export').onclick=()=>{
+            const items=draft.map(({type,x,z})=>({type,x,z}));
+            const blob=new Blob([JSON.stringify({format:'stormline-deck-v1',items})],{type:'application/json'});
+            const link=document.createElement('a');
+            link.href=URL.createObjectURL(blob);
+            link.download='stormline-deck.json';
+            link.click();
+            setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+        };
         document.getElementById('lab-legacy').onclick=()=>{
             const old=readLab('apex_custom_map');
             if(!validDeck(old))return drawDeck('No compatible V2 map found. Current deck unchanged.');
-            draft=old.map(({x,z,type})=>({x,z,type}));
-            document.getElementById('lab-map').checked=true;
-            drawDeck();
+            changeDeck(old.map(({x,z,type})=>({x,z,type})));
         };
         lab.querySelector('form').onsubmit=e=>{
             if(e.submitter?.value!=='apply')return;
