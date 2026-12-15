@@ -595,10 +595,37 @@
         const chart = document.getElementById('minimap').getContext('2d');
         const split = document.getElementById('circuit');
         let gate, target = 0, started = null, best = Infinity, finish = '', nextChart = 0;
+        let recordLap = null, lap = null, comparison = '', ghostIndex = 0;
         try {
             const saved = Number(localStorage.getItem(lapKey));
             if (saved > 0 && Number.isFinite(saved)) best = saved;
+            const replay = JSON.parse(localStorage.getItem(lapKey + ':replay'));
+            if (replay?.time === best && Array.isArray(replay.splits) &&
+                replay.splits.length === route.length-1 &&
+                replay.splits.every((s,i,a)=>Number.isFinite(s) && s>(a[i-1] || 0) && s<best) &&
+                Array.isArray(replay.points) && replay.points.length <= 1801 &&
+                replay.points.every((p,i,a)=>Array.isArray(p) && p.length===3 && p.every(Number.isFinite) &&
+                    (i ? p[0]>a[i-1][0] : p[0]===0) && p[0]<=best && Math.abs(p[1])<500 && Math.abs(p[2])<500)) {
+                recordLap = replay;
+            }
         } catch {}
+
+        function paceDelta(seconds) {
+            return `${Math.abs(seconds).toFixed(2)}s ${seconds < 0 ? 'ahead' : seconds > 0 ? 'behind' : 'even'}`;
+        }
+
+        function drawPace(seconds) {
+            const points = recordLap?.points;
+            if (!points?.length || seconds > points[points.length-1][0]) return;
+            while (ghostIndex+1 < points.length && points[ghostIndex+1][0] <= seconds) ghostIndex++;
+            const [t,x,z] = points[ghostIndex];
+            const [end,bx,bz] = points[ghostIndex+1] || points[ghostIndex];
+            const mix = end===t ? 0 : (seconds-t)/(end-t);
+            chart.beginPath();
+            chart.arc(x+(bx-x)*mix,z+(bz-z)*mix,2.6,0,2*Math.PI);
+            chart.strokeStyle = '#ff98ed';
+            chart.stroke();
+        }
 
         function placeGate() {
             const [x,z] = route[target];
@@ -613,16 +640,28 @@
             if (!finish && Math.hypot(x-gate.position.x,z-gate.position.z) < 2.1 && player.position.y < 6.4) {
                 if (started === null) {
                     started = now;
-                    finish = '';
+                    lap = {splits:[],points:[]};
+                    ghostIndex = 0;
+                    comparison = recordLap?.points.length ? '\nPink ring: best lap' : '';
                 } else if (!target) {
                     const seconds = (now-started)/1000;
                     finish = `${seconds.toFixed(2)}s ${seconds < best ? '· NEW BEST' : '· FINISH'}`;
-                    addChatMessage('Sky Circuit', finish);
+                    addChatMessage('Sky Circuit', finish + (best < Infinity ? ` · ${paceDelta(seconds-best)}` : ''));
                     if (seconds < best) {
                         best = seconds;
-                        try { localStorage.setItem(lapKey, String(best)); } catch {}
+                        if (lap.points.length < 1801) lap.points.push([seconds,x,z]);
+                        else lap.points = [];
+                        recordLap = {...lap,time:seconds};
+                        try {
+                            localStorage.setItem(lapKey, String(best));
+                            localStorage.setItem(lapKey + ':replay', JSON.stringify(recordLap));
+                        } catch { addChatMessage('Sky Circuit', 'Could not store the full replay.'); }
                     }
                     started = null;
+                } else {
+                    const seconds = (now-started)/1000;
+                    lap.splits.push(seconds);
+                    if (recordLap) comparison = '\n' + paceDelta(seconds-recordLap.splits[target-1]);
                 }
                 if (started !== null) target = (target+1) % route.length;
                 placeGate();
@@ -631,10 +670,15 @@
             if (started === null && finish && Math.hypot(x-gate.position.x,z-gate.position.z) > 3) finish = '';
             if (now < nextChart) return;
             nextChart = now + 60;
+            const elapsed = (now-started)/1000;
+            if (started !== null && lap.points.length < 1801 &&
+                (!lap.points.length || elapsed-lap.points[lap.points.length-1][0] >= .1)) {
+                lap.points.push([elapsed,+x.toFixed(2),+z.toFixed(2)]);
+            }
             const distance = Math.round(Math.hypot(x-gate.position.x,z-gate.position.z));
             const record = best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` : 'Enter the gold ring';
             split.textContent = started === null ? `Sky Circuit · ${distance}m\n${finish || record}` :
-                `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${distance}m\n${((now-started)/1000).toFixed(2)}s`;
+                `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${distance}m\n${elapsed.toFixed(2)}s${comparison}`;
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
@@ -650,6 +694,7 @@
                 chart.fillStyle = i===target ? (i ? '#69ffdf' : '#ffc15e') : '#789ea8';
                 chart.fill();
             });
+            if (started !== null) drawPace(elapsed);
             chart.translate(x,z);
             chart.rotate(-player.rotation.y);
             chart.fillStyle = 'white';
