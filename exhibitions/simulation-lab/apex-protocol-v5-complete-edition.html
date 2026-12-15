@@ -1349,6 +1349,7 @@
                     <button type="button" id="lab-turn-left" aria-label="Rotate left">↶ 45°</button>
                     <button type="button" id="lab-turn-right" aria-label="Rotate right">↷ 45°</button>
                     <button type="button" id="lab-zoom" aria-pressed="false">Zoom to cursor</button>
+                    <button type="button" id="lab-follow" aria-pressed="false" hidden>Follow runner</button>
                     <p id="lab-model-help">Tap the floor to place. Arrow keys move on the original grid. Enter places, Delete erases.</p>
                 </div>
                 <div id="lab-route" hidden>
@@ -8102,6 +8103,10 @@
         }
         function advanceRoute(now){
             if(!lab.open || document.hidden || !previewRoute.length)return stopRoute();
+            if(!modelTools.hidden&&now-routeLast<1000/30){
+                routeFrame=requestAnimationFrame(advanceRoute);
+                return;
+            }
             routeTime+=Math.max(0,now-routeLast)*Number(routeRate.value)/1000;
             routeLast=now;
             if(loopEnd!==null && routeTime>=loopEnd)routeTime=loopStart+(routeTime-loopStart)%(loopEnd-loopStart);
@@ -8226,6 +8231,7 @@
             const covered=routeLengths[i]+speed*(t-a.t);
             document.getElementById('lab-motion').textContent=`${covered.toFixed(1)} / ${routeLengths[end].toFixed(1)}m · ${speed.toFixed(1)} m/s`;
             scrub.setAttribute('aria-valuetext',readout);
+            return {x,y,z,i,mix};
         }
         scrub.oninput=()=>{stopRoute();drawDeck()};
         mapToggle.onchange=voteToggle.onchange=()=>{refreshRoute();drawDeck()};
@@ -8466,9 +8472,9 @@
             document.getElementById('lab-redo').disabled=!redoDeck.length;
             const c=grid.getContext('2d');
             drawLayout(c,draft);
-            if(courseTools.hidden)drawRoute(c);
-            else drawCourse(c);
-            const editing=document.activeElement===grid||!modelTools.hidden;
+            const pose=courseTools.hidden?drawRoute(c):null;
+            if(!courseTools.hidden)drawCourse(c);
+            const editing=document.activeElement===grid||(!modelTools.hidden&&!following);
             if(editing){
                 c.lineWidth=2;
                 for(const [x,z] of courseTools.hidden?deckPoints(deckX,deckZ):[[deckX,deckZ]]){
@@ -8477,7 +8483,7 @@
                 }
                 c.lineWidth=1;
             }
-            if(!modelTools.hidden)drawModel();
+            if(!modelTools.hidden)drawModel(pose);
             if(message===null)return;
             if(!courseTools.hidden){
                 document.getElementById('lab-status').textContent=message||`Course cursor: X ${deckX}, Z ${deckZ} · Delete undoes a point`;
@@ -8491,6 +8497,17 @@
         const modelCanvas=document.getElementById('lab-model');
         const modelToggle=document.getElementById('lab-model-toggle');
         const zoomButton=document.getElementById('lab-zoom');
+        const followButton=document.getElementById('lab-follow');
+        let following=false;
+        function setFollow(active){
+            following=active;
+            followButton.setAttribute('aria-pressed',String(active));
+            followButton.textContent=active?'Stop following':'Follow runner';
+            document.getElementById('lab-model-help').textContent=active?
+                'Use the replay controls below. Stop following to edit.':
+                'Tap the floor to place. Arrow keys move on the original grid. Enter places, Delete erases.';
+        }
+        followButton.onclick=()=>{setFollow(!following);drawDeck()};
         let drawModel,modelTurn=0,modelZoom=false;
         function createDeckModel(){
             const {width,height}=modelCanvas;
@@ -8506,9 +8523,11 @@
             const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshBasicMaterial({map:floorMap}));
             floor.rotation.x=-Math.PI/2;
             const models=makeProjectors();
-            stage.add(floor,models,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
+            const runner=makeRunner();
+            stage.add(floor,models,runner,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
             const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
             modelCanvas.onclick=e=>{
+                if(following)return;
                 const rect=modelCanvas.getBoundingClientRect();
                 pointer.set(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height);
                 ray.setFromCamera(pointer,lens);
@@ -8519,18 +8538,41 @@
                 deckX=x;deckZ=z;
                 stampDeck();
             };
-            let lastDraft;
-            return ()=>{
+            let lastDraft,lastRoute,phases,headings;
+            return pose=>{
                 if(lastDraft!==draft){
                     configureProjectors(models,draft);
                     lastDraft=draft;
                 }
                 floorMap.needsUpdate=true;
-                const angle=modelTurn*Math.PI/4,x=modelZoom?deckX:0,z=modelZoom?deckZ:0;
-                lens.zoom=modelZoom?3.5:1;
+                followButton.hidden=!pose;
+                if(!pose&&following)setFollow(false);
+                runner.visible=!!pose;
+                if(pose){
+                    if(lastRoute!==previewRoute){
+                        lastRoute=previewRoute;
+                        phases=[0];
+                        headings=[Math.PI];
+                        for(let j=1;j<lastRoute.length;j++){
+                            const a=lastRoute[j-1],b=lastRoute[j],dt=b.t-a.t;
+                            const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],speed=Math.hypot(dx,dz)/dt;
+                            phases.push(phases[j-1]+dt*Math.min(15,speed*2.4));
+                            headings.push(speed>.05?Math.atan2(dx,dz):headings[j-1]);
+                        }
+                    }
+                    const {x,y,z,i,mix}=pose;
+                    const end=Math.min(i+1,lastRoute.length-1);
+                    runner.position.set(x,y-.8,z);
+                    runner.rotation.y=headings[end];
+                    runner.phase=THREE.MathUtils.lerp(phases[i],phases[end],mix);
+                    runner.pose(lastRoute[i],lastRoute[end],0,null);
+                }
+                const angle=modelTurn*Math.PI/4,x=following?pose.x:modelZoom?deckX:0,z=following?pose.z:modelZoom?deckZ:0;
+                const y=following?runner.position.y:0;
+                lens.zoom=following?7:modelZoom?3.5:1;
                 lens.updateProjectionMatrix();
-                lens.position.set(x+100*Math.sin(angle),76,z+100*Math.cos(angle));
-                lens.lookAt(x,0,z);
+                lens.position.set(x+100*Math.sin(angle),y+76,z+100*Math.cos(angle));
+                lens.lookAt(x,y,z);
                 const previous=renderer.getRenderTarget();
                 try{
                     renderer.setRenderTarget(target);
@@ -8542,6 +8584,7 @@
         }
         modelToggle.onclick=()=>{
             const active=modelTools.hidden;
+            setFollow(false);
             if(active&&!drawModel)drawModel=createDeckModel();
             modelTools.hidden=!active;
             grid.style.display=active?'none':'';
@@ -8553,6 +8596,7 @@
         document.getElementById('lab-turn-left').onclick=()=>{modelTurn--;drawDeck()};
         document.getElementById('lab-turn-right').onclick=()=>{modelTurn++;drawDeck()};
         zoomButton.onclick=()=>{
+            setFollow(false);
             modelZoom=!modelZoom;
             zoomButton.setAttribute('aria-pressed',String(modelZoom));
             zoomButton.textContent=modelZoom?'Fit deck':'Zoom to cursor';
@@ -8593,6 +8637,7 @@
         modelCanvas.onkeydown=grid.onkeydown=e=>{
             if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Backspace','Delete'].includes(e.key))return;
             e.preventDefault();
+            if(following)return;
             if(!e.key.startsWith('Arrow')){
                 if(!courseTools.hidden&&['Delete','Backspace'].includes(e.key)){
                     if(!e.repeat)courseBack.click();
@@ -8899,9 +8944,9 @@
             }));
             runner.pose=(a,b,dt,player)=>{
                 const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2];
-                const speed=Math.hypot(dx,dz)/(b.t-a.t);
+                const speed=b===a?0:Math.hypot(dx,dz)/(b.t-a.t);
                 if(speed>.05)runner.rotation.y=Math.atan2(dx,dz);
-                finish.opacity=.5*THREE.MathUtils.smoothstep(Math.hypot(player.x-runner.position.x,player.z-runner.position.z),.65,2);
+                finish.opacity=player ? .5*THREE.MathUtils.smoothstep(Math.hypot(player.x-runner.position.x,player.z-runner.position.z),.65,2) : .9;
                 const airborne=runner.position.y>1.04;
                 runner.phase+=dt*Math.min(15,speed*2.4);
                 const stride=reducedMotion ? 0 : airborne ? .42 : Math.sin(runner.phase)*Math.min(.62,speed*.13);
