@@ -400,6 +400,8 @@
         #flight-review summary { cursor:pointer; padding:8px }
         #flight-map { width:100%; background:#051020; border-radius:12px }
         #flight-scrub { width:100%; accent-color:#62fff4; cursor:ew-resize; min-height:32px }
+        #review-controls { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px }
+        #review-controls select { flex:1; color:white; background:#102845; border:1px solid #86e3eb; border-radius:10px; min-height:40px }
         #lap-files { margin:12px 0; border-top:1px solid #34506b; padding-top:10px }
         #lap-files button { margin:3px; font-size:13px; padding:8px }
         #lap-note { color:#ffcb91; font-size:14px }
@@ -485,6 +487,14 @@
                         <summary>Review flight path</summary>
                         <canvas id="flight-map" width="560" height="560" aria-label="Race paths from above, north up"></canvas>
                         <input id="flight-scrub" type="range" min="0" max="1000" aria-label="Review race time">
+                        <div id="review-controls">
+                            <button id="review-play">Play</button>
+                            <select id="review-speed" aria-label="Replay speed">
+                                <option value=".25">¼×</option><option value=".5">½×</option>
+                                <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+                            </select>
+                            <select id="review-leg" aria-label="Jump to leg"></select>
+                        </div>
                         <output id="flight-position" for="flight-scrub"></output>
                     </details>
                 </div>
@@ -1505,12 +1515,21 @@
             lapSectors.querySelector('p').textContent=!benchmark?(islandFlight?'Fly again to compare each leg.':'First sector record. Race your pink ghost next lap.'):
                 lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every reference sector.';
             lapSectors.hidden=false;
-            prepareRaceReview(reviewAt);
+            prepareRaceReview(reviewAt,times);
             skyBreak.scrollTop=0;
         }
-        function prepareRaceReview(at){
+        let advanceReview=null;
+        const reviewPlay=document.getElementById('review-play');
+        function stopReview(){
+            advanceReview=null;
+            reviewPlay.textContent='Play';
+        }
+        function prepareRaceReview(at,times){
             const review=document.getElementById('flight-review');
             const scrub=document.getElementById('flight-scrub');
+            const speed=document.getElementById('review-speed');
+            const leg=document.getElementById('review-leg');
+            leg.replaceChildren(...Array.from(lapSectors.querySelectorAll('tbody th'),heading=>new Option('To '+heading.textContent)));
             const c=document.getElementById('flight-map').getContext('2d');
             const track=islandFlight?flightTrack:lap.points;
             review.hidden=track.length<2;
@@ -1527,7 +1546,7 @@
             const opponent=rival?'Rival':'Prior best';
             review.querySelector('summary').textContent=islandFlight?'Review flight path':'Review lap path';
             review.open=false;
-            scrub.value=1000*at/duration;
+            let time=at;
             function drawPath(points,time,color,width){
                 c.beginPath();
                 for(const [,x,z] of points)c.lineTo(mapX(x),mapZ(z));
@@ -1541,8 +1560,10 @@
                 c.fillStyle=color;c.fill();
                 return point;
             }
-            scrub.oninput=()=>{
-                const time=duration*(scrub.valueAsNumber/1000);
+            function draw(time){
+                scrub.value=1000*time/duration;
+                const index=times.findIndex(end=>end>time);
+                leg.selectedIndex=index<0?times.length-1:index;
                 c.clearRect(0,0,560,560);
                 c.font='bold 23px monospace';c.textAlign='center';
                 gates.forEach(([x,,z,r],i)=>{
@@ -1557,8 +1578,29 @@
                 if(ghost)text+=` · ${opponent} (pink) ${ghost.y.toFixed(1)}m high${time>=other.at(-1)[0]?' (finished)':''} · ${pilot.distanceTo(ghost).toFixed(1)}m apart`;
                 document.getElementById('flight-position').textContent=text;
                 scrub.setAttribute('aria-valuetext',text);
+            }
+            function seek(seconds){
+                stopReview();
+                time=seconds;
+                draw(time);
+            }
+            scrub.oninput=()=>seek(duration*(scrub.valueAsNumber/1000));
+            leg.onchange=()=>seek(times[leg.selectedIndex-1]??0);
+            review.ontoggle=()=>{if(!review.open)stopReview()};
+            reviewPlay.onclick=()=>{
+                if(advanceReview)return stopReview();
+                if(time>=duration)seek(0);
+                let last=performance.now();
+                reviewPlay.textContent='Pause';
+                advanceReview=now=>{
+                    if(now-last<1000/30)return;
+                    time=Math.min(duration,time+(now-last)*Number(speed.value)/1000);
+                    last=now;
+                    draw(time);
+                    if(time>=duration)stopReview();
+                };
             };
-            scrub.oninput();
+            seek(at);
         }
         let timeTrial=false, islandFlight=false;
         const flightPath=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
@@ -1864,6 +1906,7 @@
             if (gameState !== 'paused' || document.hidden) return;
             if(islandFlight && flightIndex===flightPath.length)return restartLap();
             lapRead++;
+            stopReview();
             pendingRival=null;
             lastTime = performance.now();
             pausedDuration += lastTime - pauseAt;
@@ -1874,7 +1917,7 @@
         document.getElementById('pause-sky').onclick = pauseSky;
         document.getElementById('resume-sky').onclick = resumeSky;
         skyBreak.oncancel = e=>{ e.preventDefault(); resumeSky(); };
-        document.addEventListener('visibilitychange',()=>{ if (document.hidden) pauseSky(); });
+        document.addEventListener('visibilitychange',()=>{ if (document.hidden) {stopReview();pauseSky()} });
 
         function startGame(mode, controller = false) {
             if (gameState !== 'menu') return;
@@ -2216,7 +2259,10 @@
             const deltaTime = Math.min(.1, (currentTime - lastTime) / 1000);
             lastTime = currentTime;
             const pad = readController(deltaTime);
-            if (gameState === 'paused') return;
+            if (gameState === 'paused') {
+                advanceReview?.(currentTime);
+                return;
+            }
             if (gameState === 'menu') {
                 if (!hangar.hidden) {
                     const available = Math.max(.25,hangar.getBoundingClientRect().top/innerHeight);
