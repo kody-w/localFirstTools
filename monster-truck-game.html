@@ -772,8 +772,8 @@
                     <span id="rivalNote" role="status"></span>
                     <button class="menu-button secondary" type="submit">Race their splits</button>
                 </form>
-                <button class="menu-button secondary" id="openGhost">Load truck ghost</button>
-                <input type="file" id="ghostFile" accept=".json,application/json" hidden>
+                <button class="menu-button secondary" id="openGhost">Load truck ghost · JSON / PNG</button>
+                <input type="file" id="ghostFile" accept=".json,application/json,.png,image/png" hidden>
                 <div id="ghostNote" role="status"></div>
                 <button class="menu-button secondary" id="raceGhost" hidden>Race this ghost</button>
             </details>
@@ -843,6 +843,7 @@
                 <button class="menu-button secondary" id="copyRun">Copy sprint code</button>
                 <button class="menu-button secondary" id="copyRaceLink" hidden>Copy challenge link</button>
                 <button class="menu-button secondary" id="saveGhost" hidden>Export truck ghost</button>
+                <button class="menu-button secondary" id="saveRaceCard" hidden>Save race PNG</button>
             </div>
             <button class="menu-button secondary" id="mainMenuButton">Main Menu</button>
         </div>
@@ -1417,10 +1418,76 @@
         const raceGhost=document.getElementById('raceGhost');
         const ghostNote=document.getElementById('ghostNote');
         let stagedGhost=null,ghostRead=0;
-        saveGhost.onclick=()=>{
+        function ghostJSON(){
             const data={format:'mayhem-drive-v1',code:runCode.value,drive};
             const complete=JSON.stringify({...data,hazards});
-            downloadJSON(`mayhem-${sprintDate}-ghost.json`,complete.length<=128*1024?complete:JSON.stringify(data));
+            return complete.length<=128*1024?complete:JSON.stringify(data);
+        }
+        saveGhost.onclick=()=>downloadJSON(`mayhem-${sprintDate}-ghost.json`,ghostJSON());
+        const raceCard=document.getElementById('saveRaceCard');
+        const raceKey='tEXtMayhemDrive\0';
+        function raceCRC(bytes){
+            let crc=-1;
+            for(const byte of bytes){
+                crc^=byte;
+                for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+            }
+            return (crc^-1)>>>0;
+        }
+        raceCard.onclick=()=>{
+            const page=document.createElement('canvas');
+            page.width=1080;page.height=780;
+            const c=page.getContext('2d');
+            c.fillStyle='#071421';c.fillRect(0,0,1080,780);
+            c.fillStyle='#ffb16e';c.font='bold 30px monospace';
+            c.fillText(`MAYHEM   /   1 KM   /   ${sprintDate}`,26,57);
+            c.fillStyle='#6fffe5';c.font='bold 54px monospace';
+            c.fillText(`${splits[9].toFixed(2)}s`,840,63,220);
+            c.save();c.translate(0,94);
+            c.beginPath();c.rect(0,0,1080,420);c.clip();
+            // Procedural artwork keeps the export readable even when Raw images lack CORS headers.
+            for(const [i,sector] of [0,4,8].entries()){
+                const tick=Math.round(splits[sector]*TARGET_FPS);
+                drawRoadReplay(c,drive,tick,180+360*i,360,'#6fffe5','Split',hazards,0,true);
+            }
+            c.restore();
+            c.font='bold 22px monospace';c.textAlign='center';
+            for(let i=0;i<10;i++){
+                const x=27+i*103;
+                c.fillStyle=i%2?'#18344a':'#102638';c.fillRect(x,534,100,164);
+                c.fillStyle='#ffcf93';c.fillText(`${(i+1)*100}m`,x+50,563);
+                c.fillStyle='#fff5da';c.fillText(`${(splits[i]-(splits[i-1]||0)).toFixed(2)}s`,x+50,684);
+            }
+            c.beginPath();
+            for(const [cm,lane] of drive)c.lineTo(27+cm*.01027,615+lane*.038);
+            c.strokeStyle='#6fffe5';c.lineWidth=4;c.stroke();
+            c.fillStyle='#ffcf93';c.fillText('LOAD THIS ORIGINAL PNG IN MAYHEM  /  RACE A FRIEND’S TIME',540,748,1026);
+            const payload=new TextEncoder().encode(raceKey+ghostJSON());
+            const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
+            view.setUint32(0,payload.length-4);
+            chunk.set(payload,4);
+            view.setUint32(payload.length+4,raceCRC(payload));
+            const name=`mayhem-${sprintDate}-${splits[9].toFixed(2)}s.png`;
+            page.toBlob(blob=>{
+                if(!blob){raceCard.textContent='PNG unavailable · use truck ghost';return}
+                const link=document.createElement('a');
+                link.href=URL.createObjectURL(new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:'image/png'}));
+                link.download=name;
+                link.click();
+                setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+            },'image/png');
+        };
+        async function readRaceFile(file){
+            if(file.type!=='image/png'&&!/\.png$/i.test(file.name))return file.size<=128*1024?JSON.parse(await file.text()):null;
+            const header=await file.slice(0,128*1024+64).arrayBuffer();
+            const view=new DataView(header),length=view.getUint32(33)+4;
+            if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                length>128*1024+raceKey.length||length+41>header.byteLength)return null;
+            const payload=new Uint8Array(header,37,length);
+            if(view.getUint32(37+length)!==raceCRC(payload))return null;
+            const text=new TextDecoder().decode(payload);
+            return text.startsWith(raceKey)?JSON.parse(text.slice(raceKey.length)):null;
         };
         document.getElementById('openGhost').onclick=()=>ghostFile.click();
         ghostFile.onchange=async()=>{
@@ -1432,7 +1499,7 @@
             raceGhost.hidden=true;
             ghostNote.textContent='Reading ghost…';
             let data;
-            if(file.size<=128*1024)try {data=JSON.parse(await file.text())} catch {}
+            try {data=await readRaceFile(file)} catch {}
             if(read!==ghostRead || gameState!=='menu')return;
             const challenge=parseChallenge(data?.code);
             if(data?.format!=='mayhem-drive-v1' || !challenge || !validDrive(data.drive,challenge.times[9]) ||
@@ -1440,7 +1507,7 @@
                     const tick=Math.round(t*TARGET_FPS),line=(i+1)*10000;
                     return data.drive[tick-1][0]<=line && data.drive[tick][0]>=line;
                 })){
-                ghostNote.textContent='Invalid truck ghost. Choose a finished Mayhem replay up to 128 KB.';
+                ghostNote.textContent='Invalid truck ghost. Choose an original race PNG or a replay JSON up to 128 KB.';
                 return;
             }
             stagedGhost={...challenge,drive:data.drive,hazards:readHazards(data.hazards,data.drive)};
@@ -1479,11 +1546,11 @@
         document.getElementById('sectors').addEventListener('toggle',event=>{
             if(!event.target.open)pauseDrive();
         });
-        function drawRoadReplay(c,frames,tick,cx,width,tint,name,rows,offset){
+        function drawRoadReplay(c,frames,tick,cx,width,tint,name,rows,offset,procedural=false){
             const [cm,lane]=frames[tick],scale=Math.min(1,width/(road.width+48));
             const roadX=value=>value*(road.width-truck.width)/2000;
             const tile=Math.round(road.width*1024/384);
-            const image=trackArt.naturalWidth?trackArt:(desertTile??=paintDesert());
+            const image=!procedural&&trackArt.naturalWidth?trackArt:(desertTile??=paintDesert());
             c.save();
             c.beginPath();c.rect(cx-width/2,0,width,c.canvas.height);c.clip();
             c.translate(cx,284);
@@ -1518,7 +1585,7 @@
             c.rotate(Math.max(-.42,Math.min(.42,Math.atan2(roadX(lane-prev[1]),Math.max(1,(cm-prev[0])/10)))));
             c.lineWidth=4;
             c.strokeRect(-truck.width/2-4,-truck.height/2-4,truck.width+8,truck.height+8);
-            const sprite=truckArt.naturalWidth?truckArt:chassisFrame(Math.floor(cm/50)%5);
+            const sprite=!procedural&&truckArt.naturalWidth?truckArt:chassisFrame(Math.floor(cm/50)%5);
             c.drawImage(sprite,-truck.width/2,-truck.height/2,truck.width,truck.height);
             c.restore();
             c.fillStyle='#071421de';
@@ -2029,7 +2096,8 @@
                 }
             }
             document.getElementById('sendRace').hidden = !finished;
-            saveGhost.hidden=!finished || !validDrive(drive,seconds);
+            raceCard.hidden=saveGhost.hidden=!finished || !validDrive(drive,seconds);
+            raceCard.textContent='Save race PNG';
             copyRun.textContent = 'Copy sprint code';
             copyRaceLink.textContent = 'Copy challenge link';
             runCode.value = finished ? `MT1-${sprintDate}.` + splits.map(s=>Math.round(s*TARGET_FPS).toString(36)).join('.') : '';
