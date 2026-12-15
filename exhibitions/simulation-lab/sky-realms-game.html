@@ -379,6 +379,18 @@
             background: rgba(255,255,255,0.2);
             transform: scale(1.1);
         }
+        #pause-sky,#sky-break button {
+            background:#0b2038; color:white; border:1px solid #86e3eb;
+            border-radius:12px; padding:10px 16px; cursor:pointer; font:600 15px system-ui
+        }
+        #pause-sky { position:absolute; top:14px; left:clamp(200px,23vw,250px) }
+        #sky-break {
+            margin:auto; width:min(360px,94vw); background:#0b1426; color:white;
+            padding:24px; text-align:center; border-radius:18px; border:1px solid #86e3eb
+        }
+        #sky-break::backdrop { background:#020717b8 }
+        #sky-progress { margin:14px 0; color:#a4fff3; white-space:pre-line }
+        @media(max-width:720px){#pause-sky{left:135px;top:12px;padding:8px}}
         #thumbs { display:none }
         @media (pointer:coarse) {
             #thumbs { display:block }
@@ -444,6 +456,13 @@
         <div id="hud">
             <canvas id="minimap" width="360" height="360" aria-label="Sky circuit route, north up"></canvas>
             <div id="circuit"></div>
+            <button id="pause-sky" title="Pause (P)">Pause</button>
+            <dialog id="sky-break" aria-labelledby="pause-title">
+                <h2 id="pause-title">Flight paused</h2>
+                <p id="sky-progress"></p>
+                <button id="resume-sky" autofocus>Resume</button>
+                <button onclick="returnToMenu()">Leave flight</button>
+            </dialog>
             <div id="thumbs">
                 <button id="move-pad">Move<i></i></button>
                 <button id="look-pad">Look<i></i></button>
@@ -553,6 +572,14 @@
             const pressed = buttons.map((down,i) => down && !previousButtons[i]);
             previousButtons = buttons;
             if (document.activeElement === chatInput || document.hidden) return;
+            if (gameState === 'paused') {
+                if (pressed[9] || pressed[0]) resumeSky();
+                return;
+            }
+            if (pressed[9] && gameState === 'playing') {
+                pauseSky();
+                return;
+            }
             if (gameState === 'menu') {
                 if (!hangar.hidden) {
                     if (pressed[14] || pressed[15]) changeSuit(pressed[14] ? -1 : 1);
@@ -639,6 +666,11 @@
 
             // Event listeners
             document.addEventListener('keydown', (e) => {
+                if (e.code === 'KeyP' && !e.repeat && e.target !== chatInput) {
+                    if (gameState === 'playing') pauseSky();
+                    else if (gameState === 'paused') resumeSky();
+                    return;
+                }
                 if (e.target === chatInput || gameState !== 'playing') return;
                 if (!e.repeat && e.key.toLowerCase() === 'b') toggleEmotes();
                 keys[e.key.toLowerCase()] = true;
@@ -1133,6 +1165,7 @@
             window.addEventListener('blur', release);
             window.addEventListener('resize', release);
             document.addEventListener('visibilitychange', release);
+            axis.release = release;
             return axis;
         }
         const movePad = thumbControl('move-pad'), lookPad = thumbControl('look-pad');
@@ -1144,6 +1177,35 @@
             if (open) chatInput.focus();
             else chatInput.blur();
         };
+
+        const skyBreak = document.getElementById('sky-break');
+        let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
+        function pauseSky() {
+            if (gameState !== 'playing') return;
+            gameState = 'paused';
+            pauseAt = performance.now();
+            restoreMouse = isPointerLocked;
+            if (restoreMouse) document.exitPointerLock();
+            keys = {};
+            jumpTap = false;
+            movePad.release();
+            lookPad.release();
+            chatInput.blur();
+            document.getElementById('sky-progress').textContent = split.textContent;
+            skyBreak.showModal();
+        }
+        function resumeSky() {
+            if (gameState !== 'paused' || document.hidden) return;
+            lastTime = performance.now();
+            pausedDuration += lastTime - pauseAt;
+            skyBreak.close();
+            gameState = 'playing';
+            if (restoreMouse) lockMouse();
+        }
+        document.getElementById('pause-sky').onclick = pauseSky;
+        document.getElementById('resume-sky').onclick = resumeSky;
+        skyBreak.oncancel = e=>{ e.preventDefault(); resumeSky(); };
+        document.addEventListener('visibilitychange',()=>{ if (document.hidden) pauseSky(); });
 
         function startGame(mode, controller = false) {
             if (gameState !== 'menu') return;
@@ -1456,13 +1518,14 @@
         // Animation loop
         let lastTime = 0;
         function animate(currentTime = 0) {
-            if (gameState !== 'playing' && gameState !== 'menu') return;
+            if (!['playing','menu','paused'].includes(gameState)) return;
             
             requestAnimationFrame(animate);
             
             const deltaTime = Math.min(.1, (currentTime - lastTime) / 1000);
             lastTime = currentTime;
             const pad = readController(deltaTime);
+            if (gameState === 'paused') return;
             if (gameState === 'menu') {
                 if (!hangar.hidden) {
                     const available = Math.max(.25,hangar.getBoundingClientRect().top/innerHeight);
@@ -1477,7 +1540,7 @@
             }
             if (deltaTime > 0) {
                 updatePlayer(deltaTime, pad);
-                updateCircuit(currentTime);
+                updateCircuit(currentTime-pausedDuration);
                 updateAIPlayers(deltaTime);
                 updateBullets(deltaTime);
                 updateStorm(deltaTime);
