@@ -142,6 +142,39 @@ require('node:vm').runInThisContext(
 """], input=PAGE.read_text(), text=True, check=True)
 
 
+def test_jump_and_held_boost_across_frame_rates():
+    subprocess.run(['node', '-e', r"""
+const assert = require('node:assert/strict');
+const html = require('node:fs').readFileSync(0, 'utf8');
+const first = html.indexOf('const jump=state.input.jump');
+const move = html.slice(first,html.indexOf('const drive=document',first));
+const keys={},moveVec={lengthSq:()=>0},forward={z:-1};
+const boost={copy(v){this.z=v.z;return this},normalize(){}};
+require('node:vm').runInThisContext(`
+  for(const hz of [10,24,60,144])for(const modifier of [-1,0,1,2]){
+    const position={y:1.8,z:0,addScaledVector(v,dt){this.y+=(v.y||0)*dt;this.z+=v.z*dt}};
+    const state={input:{jump:true,boost:true},player:{position,isGrounded:true,velocity:{y:0,z:0}}};
+    let cooldown=0,boostTime=0,jumpHeld=false,elapsed=0;
+    function advance(deltaTime){${move}}
+    for(const end of [.35,3.09]){
+      while(end-elapsed>1e-9){
+        const dt=Math.min(1/hz,end-elapsed);
+        advance(dt);
+        elapsed+=dt;
+      }
+      if(end===.35){
+        const expected=1.8+(modifier===2?12:8.4)*end-.5*(modifier===0?10:23)*end**2;
+        assert(Math.abs(position.y-expected)<1e-8);
+      }
+    }
+    assert.equal(position.y,1.8);
+    assert(Math.abs(position.z+(modifier===1?21.42:9.18))<1e-8);
+    assert(Math.abs(cooldown-(modifier===1?.91:2.91))<1e-8);
+  }
+`);
+"""], input=PAGE.read_text(), text=True, check=True)
+
+
 def test_wave_clock_and_relay():
     subprocess.run(['node', '-e', r"""
 const assert = require('node:assert/strict');
