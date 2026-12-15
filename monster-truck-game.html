@@ -623,6 +623,9 @@
             .touch-button { width:62px; height:62px; font-size:24px }
             .input-kit button { font-size:12px; padding:9px 6px }
         }
+        .race-code { margin:8px auto; color:#ffcf93; font:600 14px system-ui }
+        .race-code summary { cursor:pointer; padding:8px }
+        .race-code input { display:block; margin:6px auto; padding:10px; width:100%; box-sizing:border-box; font:16px monospace }
         @media(max-height:540px) {
             #garage { display:none!important }
             #mainMenu .control-scheme-selector { margin:8px 0 }
@@ -730,6 +733,14 @@
 
             <button class="menu-button" id="startButton">Start Game</button>
             <button class="menu-button secondary" id="dailyButton">Daily Sprint · 1 km</button>
+            <details class="race-code">
+                <summary>Race a friend's time</summary>
+                <form id="raceFriend">
+                    <label>Paste a sprint code<input id="rivalCode" required maxlength="96" autocomplete="off" spellcheck="false"></label>
+                    <span id="rivalNote" role="status"></span>
+                    <button class="menu-button secondary" type="submit">Race their splits</button>
+                </form>
+            </details>
             <small>Daily nitro: collect coins and skim obstacles to refill.</small>
             <button class="menu-button secondary" id="helpButton">How to Play</button>
             <button class="menu-button secondary" id="statsButton">Statistics</button>
@@ -760,6 +771,10 @@
             <div class="menu-title" id="gameOverTitle">GAME OVER</div>
             <div class="stats-grid" id="gameOverStats"></div>
             <button class="menu-button" id="playAgainButton">Play Again</button>
+            <div class="race-code" id="sendRace" hidden>
+                <label>Challenge a friend with this run<input id="runCode" readonly onclick="this.select()"></label>
+                <button class="menu-button secondary" id="copyRun">Copy sprint code</button>
+            </div>
             <button class="menu-button secondary" id="mainMenuButton">Main Menu</button>
         </div>
     </div>
@@ -1127,7 +1142,33 @@
         let sprintDate = '', courseState = 0, nextRow = 0, dailyBest = Infinity;
         const splitDisplay = document.getElementById('sprintSplit');
         const compactNitro = document.getElementById('compactNitro');
-        let splits = [], bestSplits = null;
+        let splits = [], bestSplits = null, rival = null;
+        const runCode = document.getElementById('runCode');
+        const copyRun = document.getElementById('copyRun');
+        copyRun.onclick = async ()=>{
+            try {
+                await navigator.clipboard.writeText(runCode.value);
+                copyRun.textContent = 'Copied';
+            } catch {
+                runCode.focus();
+                runCode.select();
+                copyRun.textContent = 'Select Copy on your device';
+            }
+        };
+        document.getElementById('raceFriend').onsubmit = event=>{
+            event.preventDefault();
+            const code = document.getElementById('rivalCode').value.trim().toLowerCase();
+            const note = document.getElementById('rivalNote');
+            note.textContent = 'Use a complete sprint code from a finished race.';
+            if (!/^mt1-\d{4}-\d{2}-\d{2}(?:\.[0-9a-z]{1,4}){10}$/.test(code)) return;
+            const [header,...values] = code.split('.');
+            const date = header.slice(4);
+            if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date) return;
+            const times = values.map(value=>parseInt(value,36)/TARGET_FPS);
+            if (!times.every((s,i)=>s>(i?times[i-1]:0) && s<=600)) return;
+            note.textContent = '';
+            startGame(date,times);
+        };
 
         function recordSplit() {
             const metres = (splits.length+1)*100;
@@ -1174,22 +1215,26 @@
             nextRow += 22 + Math.floor(courseRandom()*15);
         }
 
-        function startGame(date = '') {
+        function startGame(date = '', opponent = null) {
+            rival = opponent;
             sprintDate = date;
             splits = [];
             bestSplits = null;
             splitDisplay.hidden = !date;
             splitDisplay.dataset.pace = '';
-            splitDisplay.textContent = date ? 'First split · 100m' : '';
+            splitDisplay.textContent = rival ? `Beat ${rival[9].toFixed(2)}s` : date ? 'First split · 100m' : '';
             nitro = nitroCapacity;
             boostActive = false;
             hudElements.level.previousElementSibling.textContent = date ? 'Nitro' : 'Level';
             hudElements.score.previousElementSibling.textContent = date ? 'Time' : 'Score';
-            hudElements.highScore.previousElementSibling.textContent = date ? 'Daily Best' : 'High Score';
+            hudElements.highScore.previousElementSibling.textContent = rival ? 'Rival' : date ? 'Daily Best' : 'High Score';
             if (sprintDate) {
                 courseState = Number(date.replaceAll('-',''));
                 nextRow = 0;
-                dailyBest = Infinity;
+                dailyBest = rival ? rival[9] : Infinity;
+                bestSplits = rival;
+            }
+            if (sprintDate && !rival) {
                 try {
                     const record = JSON.parse(localStorage.getItem(dailyKey));
                     if (record?.date === date && Number.isFinite(record.time) && record.time > 0) {
@@ -1268,7 +1313,7 @@
         }
 
         function restartGame() {
-            startGame(sprintDate);
+            startGame(sprintDate,rival);
         }
 
         function gameOver() {
@@ -1291,11 +1336,16 @@
             const finished = sprintDate && distance >= 1000;
             const seconds = raceTime/1000;
             const improved = finished && seconds < dailyBest;
-            if (improved) {
+            if (improved && !rival) {
                 dailyBest = seconds;
                 try { localStorage.setItem(dailyKey, JSON.stringify({date:sprintDate,time:seconds,splits})); } catch {}
             }
-            document.getElementById('gameOverTitle').textContent = finished ? (improved ? 'DAILY BEST' : 'FINISH') : 'GAME OVER';
+            document.getElementById('sendRace').hidden = !finished;
+            copyRun.textContent = 'Copy sprint code';
+            runCode.value = finished ? `MT1-${sprintDate}.` + splits.map(s=>Math.round(s*TARGET_FPS).toString(36)).join('.') : '';
+            const tickGap = Math.round((seconds-dailyBest)*TARGET_FPS);
+            const result = rival ? (tickGap<0 ? 'YOU WIN' : tickGap===0 ? 'TIE' : 'RIVAL WINS') : (improved ? 'DAILY BEST' : 'FINISH');
+            document.getElementById('gameOverTitle').textContent = finished ? result : 'GAME OVER';
             document.getElementById('playAgainButton').textContent = sprintDate ? 'Retry ' + sprintDate : 'Play Again';
             const statsHTML = `
                 <div class="stat-item">
@@ -1303,7 +1353,7 @@
                     <div class="stat-value">${score}</div>
                 </div>
                 <div class="stat-item">
-                    <div class="stat-label">${sprintDate ? 'Daily Best' : 'High Score'}</div>
+                    <div class="stat-label">${rival ? 'Rival' : sprintDate ? 'Daily Best' : 'High Score'}</div>
                     <div class="stat-value">${sprintDate ? (dailyBest < Infinity ? dailyBest.toFixed(2)+'s' : '—') : highScore}</div>
                 </div>
                 <div class="stat-item">
@@ -1322,7 +1372,7 @@
             activeFocusTrap = trapFocus(gameOverMenu);
 
             // Announce to screen reader
-            if (sprintDate) return announceToScreenReader(`${finished ? 'Finish' : 'Sprint ended'} in ${seconds.toFixed(2)} seconds. ${improved ? 'New daily best.' : ''}`);
+            if (sprintDate) return announceToScreenReader(`${finished ? result : 'Sprint ended'} in ${seconds.toFixed(2)} seconds.`);
             const isHighScore = score >= highScore ? ' New high score!' : '';
             announceToScreenReader(`Game over. Final score: ${score}.${isHighScore} Press Tab to navigate options.`);
         }
