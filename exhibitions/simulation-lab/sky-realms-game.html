@@ -2074,8 +2074,9 @@
             const context=canvas.getContext('2d'),image=context.createImageData(width,height);
             const pixels=new Uint8Array(image.data.buffer);
             const hidden=[guide,previewGate,scene.getObjectByName('Cloud Run exit'),scene.getObjectByName('Wingtip trails')].filter(Boolean);
+            const filmWake=islandFlight?createWake('Replay wingtip trails'):null;
             const behind=new THREE.Vector3();
-            return (mode,leg,time,pilot,ghost)=>{
+            return (mode,leg,time,pilot,ghost,atTime)=>{
                 const objects=[player,gate,pacePilot,...hidden].filter(Boolean);
                 const saved=objects.map(o=>[o,o.visible,o.position.clone(),o.quaternion.clone(),o.wings?.[1].rotation.y]);
                 const previous=renderer.getRenderTarget();
@@ -2096,7 +2097,19 @@
                 }
                 try{
                     for(const o of hidden)o.visible=false;
-                    pose(player,pilot);
+                    // Rebuild the short wake from race time, independent of scrub direction or playback speed.
+                    if(filmWake&&!calmFlight.matches&&time>0){
+                        for(let i=10;i>0;i--){
+                            const t=time-i*.04;
+                            if(t<0)continue;
+                            const past=atTime(t);
+                            pose(player,past);
+                            filmWake.append(t,past.boost);
+                        }
+                        pose(player,pilot);
+                        filmWake.append(time,pilot.boost);
+                        filmWake.draw(time);
+                    }else pose(player,pilot);
                     if(pacePilot){
                         if(ghost){
                             pose(pacePilot,ghost);
@@ -2148,6 +2161,7 @@
                     renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
                     context.putImageData(image,0,0);
                 }finally{
+                    filmWake?.clear();
                     renderer.setRenderTarget(previous);
                     if(glow)glow.opacity=opacity;
                     for(const [o,visible,position,rotation,wing] of saved){
@@ -2270,7 +2284,7 @@
                 c.canvas.hidden=!film.hidden;
                 if(!film.hidden){
                     if(!renderFlightFilm)renderFlightFilm=createFlightFilm(film);
-                    renderFlightFilm(view.value,leg.selectedIndex,time,pilotPose,referencePose);
+                    renderFlightFilm(view.value,leg.selectedIndex,time,pilotPose,referencePose,t=>sample(track,t));
                     if(flightClip?.recorder.state==='recording')flightClip.frame();
                 }
                 if(ghost)drawPath(other,ghost,'#ff98ed',9);
@@ -2430,7 +2444,7 @@
             };
         }
         let wake;
-        function createWake(){
+        function createWake(name='Wingtip trails'){
             const slots=80,geometry=new THREE.BufferGeometry(),indices=[];
             const positions=new THREE.BufferAttribute(new Float32Array(slots*12),3);
             const colors=new THREE.BufferAttribute(new Float32Array(slots*12),3);
@@ -2444,27 +2458,34 @@
                 vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,
                 side:THREE.DoubleSide,depthWrite:false
             }));
-            mesh.name='Wingtip trails';
+            mesh.name=name;
             mesh.frustumCulled=false;
             scene.add(mesh);
+            mesh.visible=false;
             const tips=Array.from({length:slots},()=>[new THREE.Vector3(),new THREE.Vector3()]);
             const times=new Float64Array(slots),boosts=new Uint8Array(slots);
             let head=0,count=0;
             function clear(){count=0;mesh.visible=false}
             function update(){
                 if(calmFlight.matches || !flightTime)return clear();
+                append(flightTime,boostLeft>0);
+                draw(flightTime);
+            }
+            function append(time,boosting){
                 // Keep a live leading edge, retaining older pairs at up to 120 Hz.
                 if(count<2 || times[head]-times[(head+slots-1)%slots]>=1/120){
                     head=(head+1)%slots;
                     count=Math.min(slots,count+1);
                 }
-                times[head]=flightTime;
-                boosts[head]=boostLeft>0;
+                times[head]=time;
+                boosts[head]=boosting;
                 player.updateMatrixWorld(true);
                 for(let j=0;j<2;j++)tips[head][j].set(2.57,.83,1.54).applyMatrix4(player.wings[j].matrixWorld);
+            }
+            function draw(time){
                 for(let i=0;i<count;i++){
                     const index=(head+slots-i)%slots;
-                    const fade=1-(flightTime-times[index])/.44;
+                    const fade=1-(time-times[index])/.44;
                     if(fade<=0){count=i;break}
                     const boost=boosts[index],width=fade*(boost ? .15 : .065);
                     const left=tips[index][0],right=tips[index][1];
@@ -2481,7 +2502,7 @@
                 positions.needsUpdate=colors.needsUpdate=true;
                 mesh.visible=count>1;
             }
-            return {clear,update};
+            return {clear,update,append,draw};
         }
         function flightPose(pilot){
             if(!pilot.wings){
