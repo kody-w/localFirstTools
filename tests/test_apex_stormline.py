@@ -18,7 +18,7 @@ const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
   section('function clipRoute(', "document.getElementById('lab-save-route').onclick") +
-  section('function skyCircuitRoute(', 'const routeFile=') +
+  section('const skyFormats=', 'const routeFile=') +
   section('function checkpoint(', 'function loadGame()') +
   section('function portableCheckpoint(', 'const checkpointFile=') +
   section('function finishLab()', 'function updateMinimap()') + `
@@ -84,7 +84,9 @@ require('node:vm').runInThisContext(
   const adapted=skyCircuitRoute(sky);
   assert.equal(adapted.scale,1);
   const cloud={...sky,format:'cloud-daily-v1',points:[[0,0,0,70],[1,84,0,86],[12,0,0,70]]};
-  assert.equal(JSON.stringify(skyCircuitRoute(cloud).frames[1]),'{"t":1,"p":[10.5,1.8,6]}');
+  const projected=skyCircuitRoute(cloud).frames;
+  assert.equal(JSON.stringify(projected[1]),'{"t":1,"p":[10.5,1.8,6]}');
+  assert.equal(JSON.stringify(skyLegs.get(projected).map(leg=>leg.t)),'[0,1,2,3,4,5,12]');
   assert.equal(skyCircuitRoute({...cloud,points:[[0,0,0,70],[12,0,0,110]]}),null);
   assert.equal(skyCircuitRoute({...cloud,points:[[0,0,0],[12,0,0,70]]}),null);
   const layoutLap={...sky,format:'sky-layout-v1',course:'ac1-6-cacada',splits:[1,5]};
