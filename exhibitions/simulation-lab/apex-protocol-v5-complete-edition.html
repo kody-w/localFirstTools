@@ -1056,6 +1056,26 @@
             .upgrade-name { font-size:17px }
             .menu-screen .controller-prompt { display:none }
         }
+        #title-screen { overflow-y:auto; justify-content:safe center; }
+        #title-screen > * { flex-shrink:0 }
+        #lab { margin:auto; padding:20px; width:min(450px,95vw); max-height:94dvh;
+            color:#deefff; background:#091829; border:1px solid #61dfd9;
+            font:15px/1.5 system-ui; overflow:auto; }
+        #lab::backdrop { background:#030919d9 }
+        #lab h3 { color:#ffbc76; letter-spacing:.16em }
+        #lab :is(button,select) { background:#15344a; border:1px solid #5894aa; color:white;
+            padding:10px; font:inherit; cursor:pointer }
+        #lab label { display:block; padding:6px 0 }
+        #lab input { accent-color:#76faf3; width:17px; height:17px }
+        #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
+        #lab [value="apply"] { background:#78f6df; color:#041325; font-weight:bold }
+        #lab-status { display:block; font-size:13px; margin:6px 0; color:#ffcb8c }
+        #lab-live { display:block; color:#ffa9ff; font-size:10px; letter-spacing:0 }
+        @media(max-height:510px) {
+            #title-screen #brief { display:none }
+            #title-screen h1 { font-size:15vh }
+            #title-screen .menu-button { padding:7px 14px }
+        }
     </style>
 </head>
 <body class="menu">
@@ -1114,7 +1134,7 @@
             <div id="ammo-count">30</div>
         </div>
 
-        <div id="relay-hud"><span id="relay-label"></span><div id="relay-bar"></div><small id="drive"></small></div>
+        <div id="relay-hud"><span id="relay-label"></span><div id="relay-bar"></div><small id="drive"></small><small id="lab-live"></small></div>
         <div id="top-hud" class="hud">
             <div id="wave-display">WAVE 1</div>
             <div id="score-display">0</div>
@@ -1220,6 +1240,7 @@
             <p id="brief">Survive the waves. Hold the cyan relay for three seconds to restore shields and bank bonus points. A new relay lights up each wave.</p>
             <button class="menu-button selected" id="btn-start">Deploy &nbsp; &rarr;</button>
             <button class="menu-button" id="btn-continue" hidden>Continue</button>
+            <button class="menu-button" id="btn-lab">Arena lab</button>
             <div id="record"></div>
             <div class="controller-prompt">
                 <!-- Gamepad prompts -->
@@ -1232,6 +1253,27 @@
                 <span class="kb-prompt"><span class="kb-key">↑↓</span> NAVIGATE</span>
             </div>
         </div>
+
+        <dialog id="lab" aria-labelledby="lab-title">
+            <form method="dialog">
+                <h3 id="lab-title">ARENA LAB</h3>
+                <label><input type="checkbox" id="lab-ghost"> Race your last route · first 3 minutes</label>
+                <label><input type="checkbox" id="lab-vote"> Simulated crowd votes on movement boosts</label>
+                <label><input type="checkbox" id="lab-map"> Use custom deck landmarks</label>
+                <select id="lab-tool" aria-label="Place a landmark">
+                    <option value="wall">Wall</option><option value="pillar">Pillar</option>
+                    <option value="cover">Block</option><option value="enemy">Marker</option>
+                    <option value="erase">Erase</option>
+                </select>
+                <button type="button" id="lab-legacy">Load V2 map</button>
+                <button type="button" id="lab-clear">Clear</button>
+                <canvas width="400" height="400" id="lab-grid" aria-label="Deck plan. Tap to place holograms."></canvas>
+                <p>Tap the deck to place pass-through holograms. Custom decks and votes use a separate practice save.</p>
+                <output id="lab-status"></output>
+                <button value="apply">Save setup</button>
+                <button value="cancel" formnovalidate>Cancel</button>
+            </form>
+        </dialog>
 
         <div id="pause-screen" class="menu-screen hidden">
             <h2>PAUSED</h2>
@@ -5922,11 +5964,11 @@
 
             const jump=state.input.jump || (keys.Space && !state.scopeLevel);
             if(jump && !jumpHeld && state.player.isGrounded){
-                state.player.velocity.y=8.4;
+                state.player.velocity.y=modifier===2?12:8.4;
                 state.player.isGrounded=false;
             }
             jumpHeld=jump;
-            state.player.velocity.y-=23*deltaTime;
+            state.player.velocity.y-=(modifier===0?10:23)*deltaTime;
             state.player.position.addScaledVector(state.player.velocity, deltaTime);
             if(state.player.position.y<=1.8){
                 state.player.position.y=1.8;
@@ -5936,7 +5978,7 @@
             cooldown=Math.max(0,cooldown-deltaTime);
             if(!cooldown && (keys.ShiftLeft || keys.ShiftRight || state.input.boost)){
                 boost.copy(moveVec.lengthSq()?moveVec:forward).normalize();
-                cooldown=3;
+                cooldown=modifier===1?1:3;
                 boostTime=.18;
             }
             if(boostTime>0){
@@ -6328,6 +6370,7 @@
 
         // Keyboard events
         document.addEventListener('keydown', (e) => {
+            if (lab.open) return;
             keys[e.code] = true;
             lastKeyboardTime = performance.now();
 
@@ -7592,6 +7635,156 @@
             setTimeout(() => { if (entry.parentNode) entry.parentNode.removeChild(entry); }, 3000);
         }
 
+        const lab=document.getElementById('lab');
+        const grid=document.getElementById('lab-grid');
+        const colors={wall:'#86dfff',pillar:'#c593ff',cover:'#ffbc76',enemy:'#ff708f'};
+        function readLab(key){
+            try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+        }
+        function validDeck(items){
+            return Array.isArray(items) && items.length<=160 && items.every(o=>
+                o && Object.hasOwn(colors,o.type) && Number.isFinite(o.x) && Number.isFinite(o.z)
+                && Math.hypot(o.x,o.z)<=48);
+        }
+        function validRoute(frames){
+            return Array.isArray(frames) && frames.length>1 && frames.length<=3600 &&
+                frames.every((f,i)=>Number.isFinite(f?.t) && (!i || f.t>frames[i-1].t) &&
+                    Array.isArray(f.p) && f.p.length===3 && f.p.every(v=>Number.isFinite(v) && Math.abs(v)<100));
+        }
+        const storedLab=readLab('stormline_lab');
+        let setup=validDeck(storedLab?.items)?storedLab:{items:[]};
+        let draft=[], landmarks, echo, replay=[], track=[], cursor=0, elapsed=0, recordAt=0;
+        let votes=[0,0,0], modifier=-1, nextVote=0;
+        const practice=()=>setup.map || setup.vote;
+        const saveSlot=()=>practice()?'stormline_practice_save':'apex_save';
+        const routeSlot=()=>practice()?'stormline_practice_route':'stormline_route';
+        function drawDeck(message=''){
+            const c=grid.getContext('2d');
+            c.fillStyle='#06101d'; c.fillRect(0,0,400,400);
+            c.strokeStyle='#1d3e54';
+            for(let i=0;i<=400;i+=16){
+                c.beginPath();c.moveTo(i,0);c.lineTo(i,400);c.moveTo(0,i);c.lineTo(400,i);c.stroke();
+            }
+            c.strokeStyle='#68fff3';
+            for(const [x,y,r] of [[200,200,192],[200,128,16],[200,224,6]]){
+                c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.stroke();
+            }
+            for(const o of draft){
+                c.fillStyle=colors[o.type];c.fillRect(194+4*o.x,194+4*o.z,12,12);
+            }
+            document.getElementById('lab-status').textContent=message || `${draft.length} / 160  ·  Cyan: spawn and first relay`;
+        }
+        document.getElementById('btn-lab').onclick=()=>{
+            for(const key of ['map','vote','ghost'])document.getElementById('lab-'+key).checked=!!setup[key];
+            draft=setup.items.slice();
+            drawDeck();
+            lab.showModal();
+        };
+        grid.onclick=e=>{
+            const box=grid.getBoundingClientRect();
+            const x=4*Math.round(25*((e.clientX-box.left)/box.width-.5));
+            const z=4*Math.round(25*((e.clientY-box.top)/box.height-.5));
+            if(Math.hypot(x,z)>48)return;
+            const type=document.getElementById('lab-tool').value;
+            const next=draft.filter(o=>Math.hypot(x-o.x,z-o.z)>2.9);
+            if(type!=='erase')next.push({x,z,type});
+            if(next.length>160)return drawDeck('Deck full. Erase a landmark first.');
+            draft=next;
+            document.getElementById('lab-map').checked=true;
+            drawDeck();
+        };
+        document.getElementById('lab-clear').onclick=()=>{draft=[];drawDeck()};
+        document.getElementById('lab-legacy').onclick=()=>{
+            const old=readLab('apex_custom_map');
+            if(!validDeck(old))return drawDeck('No compatible V2 map found. Current deck unchanged.');
+            draft=old.map(({x,z,type})=>({x,z,type}));
+            document.getElementById('lab-map').checked=true;
+            drawDeck();
+        };
+        lab.querySelector('form').onsubmit=e=>{
+            if(e.submitter?.value!=='apply')return;
+            const next={items:draft};
+            for(const key of ['map','vote','ghost'])next[key]=document.getElementById('lab-'+key).checked;
+            try { localStorage.setItem('stormline_lab',JSON.stringify(next)); }
+            catch { e.preventDefault();drawDeck('Storage unavailable. Setup unchanged.');return; }
+            setup=next;
+            showMenu();
+        };
+        function beginLab(){
+            elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
+            track=[];replay=[];
+            document.getElementById('lab-live').textContent='';
+            if(setup.ghost){
+                const previous=readLab(routeSlot()) ?? readLab('apex_ghost_run');
+                if(validRoute(previous))replay=previous;
+                if(!echo){
+                    echo=new THREE.Mesh(new THREE.CapsuleGeometry(.36,1,4,8),
+                        new THREE.MeshBasicMaterial({color:0xff9afa,transparent:true,opacity:.42,depthWrite:false,wireframe:true}));
+                    scene.add(echo);
+                }
+                echo.visible=false;
+            }
+            if(!landmarks){
+                landmarks=new THREE.InstancedMesh(new THREE.BoxGeometry(),
+                    new THREE.MeshBasicMaterial({transparent:true,opacity:.45,wireframe:true}),160);
+                scene.add(landmarks);
+            }
+            landmarks.count=setup.map?setup.items.length:0;
+            for(let i=0;i<landmarks.count;i++){
+                const {x,z,type}=setup.items[i];
+                const [w,h,d]={wall:[4,4,1],pillar:[1.5,7,1.5],cover:[3,1.4,2],enemy:[1,2,1]}[type];
+                landmarks.setMatrixAt(i,new THREE.Matrix4().makeScale(w,h,d).setPosition(x,h/2,z));
+                landmarks.setColorAt(i,new THREE.Color(colors[type]));
+            }
+            landmarks.instanceMatrix.needsUpdate=true;
+            if(landmarks.instanceColor)landmarks.instanceColor.needsUpdate=true;
+            landmarks.computeBoundingSphere();
+        }
+        function finishLab(){
+            if(echo)echo.visible=false;
+            if(landmarks)landmarks.count=0;
+            if(track.length>1 && track.at(-1).t>=5){
+                try { localStorage.setItem(routeSlot(),JSON.stringify(track)); } catch {}
+            }
+            track=[];
+        }
+        function updateLab(dt){
+            if(!setup.ghost && !setup.vote)return;
+            elapsed+=dt;
+            let status='';
+            if(setup.ghost){
+                if(elapsed>=recordAt && elapsed<=180 && track.length<3600){
+                    track.push({t:elapsed,p:state.player.position.toArray().map(v=>Math.round(v*100)/100)});
+                    recordAt+=.05;
+                }
+                if(replay.length){
+                    const t=elapsed+replay[0].t;
+                    while(cursor+1<replay.length && replay[cursor+1].t<=t)cursor++;
+                    const a=replay[cursor],b=replay[cursor+1];
+                    echo.visible=!!b;
+                    if(b){
+                        const alpha=(t-a.t)/(b.t-a.t);
+                        echo.position.fromArray(a.p.map((v,i)=>v+(b.p[i]-v)*alpha));
+                        echo.position.y-=.8;
+                    }
+                }
+                status=echo.visible?'GHOST':elapsed<180?'REC':'';
+            }
+            if(setup.vote){
+                const phase=elapsed%45;
+                if(phase<15){
+                    if(modifier!==-1){votes=[0,0,0];modifier=-1;}
+                    if(elapsed>=nextVote){votes[Math.floor(Math.random()*3)]++;nextVote=elapsed+.45;}
+                    status+=` SIM VOTE ${Math.ceil(15-phase)}s · FLOAT ${votes[0]} / DASH ${votes[1]} / LEAP ${votes[2]}`;
+                }else if(phase<30){
+                    modifier=votes.indexOf(Math.max(...votes));
+                    status+=` ${['LOW GRAVITY','FAST BOOST','HIGH JUMP'][modifier]} ${Math.ceil(30-phase)}s`;
+                }else{modifier=3;status+=' PRACTICE';}
+            }
+            const live=document.getElementById('lab-live');
+            if(live.textContent!==status)live.textContent=status;
+        }
+
         function updateMinimap() {
             minimapCtx.fillStyle = 'rgba(0, 0, 0, 0.8)';
             minimapCtx.fillRect(0, 0, 180, 180);
@@ -7606,6 +7799,14 @@
             minimapCtx.arc(centerX, centerY, state.arenaRadius * scale, 0, Math.PI * 2);
             minimapCtx.stroke();
 
+            if(setup.map)for(const o of setup.items){
+                minimapCtx.fillStyle=colors[o.type];
+                minimapCtx.fillRect(88+o.x*scale,88+o.z*scale,4,4);
+            }
+            if(echo?.visible){
+                minimapCtx.fillStyle='#ff9afa';
+                minimapCtx.fillRect(87+echo.position.x*scale,87+echo.position.z*scale,6,6);
+            }
             if(relay.visible){
                 minimapCtx.strokeStyle='#68fff3';
                 minimapCtx.beginPath();
@@ -7701,7 +7902,7 @@
             document.getElementById('upgrade-screen').classList.add('hidden');
 
             state.wave++;
-            localStorage.setItem('apex_save',JSON.stringify({
+            localStorage.setItem(saveSlot(),JSON.stringify({
                 wave:state.wave,score:state.score,upgrades:state.appliedUpgrades.map(item=>item.name)
             }));
             state.current = GameState.PLAYING;
@@ -7719,6 +7920,7 @@
         let lastMenuInput = 0;
 
         function updateMenu(deltaTime) {
+            if(lab.open)return;
             const now = performance.now();
             const menuDebounce = 150;
 
@@ -7734,8 +7936,7 @@
 
                 if (state.input.select && !state.input.selectHeld) {
                     state.input.selectHeld = true;
-                    if (state.menuSelection === 0) startGame();
-                    else if (state.menuSelection === 1) loadGame();
+                    buttons[state.menuSelection]?.click();
                 }
                 if (!state.input.select) state.input.selectHeld = false;
             }
@@ -7815,7 +8016,8 @@
 
         function showMenu() {
             relay.visible=false;
-            document.getElementById('record').textContent=`PERSONAL BEST  /  ${state.highScore.toLocaleString()}`;
+            document.querySelectorAll('#title-screen .menu-button').forEach((button,i)=>button.classList.toggle('selected',i===0));
+            document.getElementById('record').textContent=practice()?'PRACTICE  /  SEPARATE SAVE':`PERSONAL BEST  /  ${state.highScore.toLocaleString()}`;
             const resume=document.getElementById('btn-continue');
             const saved=checkpoint();
             resume.hidden=!saved;
@@ -7845,6 +8047,7 @@
             state.player.damage = 1;
             state.player.critChance = 0.1;
             state.player.position.set(0, 1.8, 6);
+            beginLab();
             state.player.velocity.set(0,0,0);
             state.player.isGrounded=true;
             boostTime=cooldown=state.screenShake=0;
@@ -7911,7 +8114,7 @@
 
         function checkpoint() {
             try {
-                const save=JSON.parse(localStorage.getItem('apex_save'));
+                const save=JSON.parse(localStorage.getItem(saveSlot()));
                 if(Number.isSafeInteger(save?.wave) && save.wave>0 &&
                    (!save.upgrades || Array.isArray(save.upgrades)))return save;
             } catch {}
@@ -7942,12 +8145,14 @@
         }
 
         function restartGame() {
+            finishLab();
             document.getElementById('pause-screen').classList.add('hidden');
             document.getElementById('gameover-screen').classList.add('hidden');
             startGame();
         }
 
         function quitToMenu() {
+            finishLab();
             document.getElementById('pause-screen').classList.add('hidden');
             document.getElementById('gameover-screen').classList.add('hidden');
 
@@ -7960,10 +8165,11 @@
         }
 
         function gameOver() {
+            finishLab();
             state.current = GameState.GAMEOVER;
             setCursorMode(false);
 
-            if (state.score > state.highScore) {
+            if (!practice() && state.score > state.highScore) {
                 state.highScore = state.score;
                 localStorage.setItem('apex_highscore', state.score.toString());
             }
@@ -8010,6 +8216,7 @@
             }
             if (state.current === GameState.PLAYING) {
                 updatePlayer(deltaTime);
+                updateLab(deltaTime);
                 updateRelay(deltaTime);
                 updateEnemies(deltaTime);
                 updateProjectiles(deltaTime);
