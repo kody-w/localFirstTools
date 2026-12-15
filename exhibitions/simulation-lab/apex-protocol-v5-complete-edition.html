@@ -1289,6 +1289,11 @@
                         <option value="4">4×</option>
                     </select>
                     <button type="button" id="lab-rewind">Rewind</button>
+                    <div id="lab-motion"></div>
+                    <button type="button" id="lab-in">Set start</button>
+                    <button type="button" id="lab-out" disabled>Loop to here</button>
+                    <button type="button" id="lab-reset-loop" disabled>Clear loop</button>
+                    <div id="lab-segment" role="status"></div>
                 </div>
                 <button type="button" id="lab-undo">Undo</button>
                 <button type="button" id="lab-redo">Redo</button>
@@ -7706,6 +7711,45 @@
         const playRoute=document.getElementById('lab-play');
         const routeRate=document.getElementById('lab-rate');
         let routeFrame=null, routeLast=0, routeTime=0;
+        let loopStart=null, loopEnd=null, routeLengths=[];
+        const loopOut=document.getElementById('lab-out');
+        const loopReset=document.getElementById('lab-reset-loop');
+        function distanceAt(time){
+            let i=1;
+            const t=time+previewRoute[0].t;
+            while(i<previewRoute.length-1 && previewRoute[i].t<t)i++;
+            const a=previewRoute[i-1], b=previewRoute[i];
+            return routeLengths[i-1]+(routeLengths[i]-routeLengths[i-1])*(t-a.t)/(b.t-a.t);
+        }
+        function setSegment(start,end=null){
+            stopRoute();
+            loopStart=start;
+            loopEnd=end;
+            loopReset.disabled=start===null;
+            loopOut.disabled=start===null;
+            const label=document.getElementById('lab-segment');
+            if(start===null){label.textContent='';return}
+            if(end===null){
+                label.textContent=`Start ${start.toFixed(2)}s · scrub forward to set the end`;
+                return;
+            }
+            const length=distanceAt(end)-distanceAt(start);
+            label.textContent=`Loop ${start.toFixed(2)}–${end.toFixed(2)}s · ${length.toFixed(1)}m · ${(length/(end-start)).toFixed(1)} m/s avg`;
+            scrub.value=start;
+            drawDeck();
+        }
+        document.getElementById('lab-in').onclick=()=>setSegment(Number(scrub.value));
+        loopReset.onclick=()=>setSegment(null);
+        loopOut.onclick=()=>{
+            const end=Number(scrub.value);
+            if(end<=loopStart){
+                setSegment(loopStart);
+                document.getElementById('lab-segment').textContent=`Choose an end after ${loopStart.toFixed(2)}s`;
+                return;
+            }
+            setSegment(loopStart,end);
+            playRoute.click();
+        };
         function stopRoute(){
             if(routeFrame!==null)cancelAnimationFrame(routeFrame);
             routeFrame=null;
@@ -7715,6 +7759,7 @@
             if(!lab.open || document.hidden || !previewRoute.length)return stopRoute();
             routeTime+=Math.max(0,now-routeLast)*Number(routeRate.value)/1000;
             routeLast=now;
+            if(loopEnd!==null && routeTime>=loopEnd)routeTime=loopStart+(routeTime-loopStart)%(loopEnd-loopStart);
             scrub.value=Math.min(routeTime,Number(scrub.max));
             drawDeck(null);
             if(routeTime>=Number(scrub.max))return stopRoute();
@@ -7723,20 +7768,21 @@
         playRoute.onclick=()=>{
             if(routeFrame!==null)return stopRoute();
             routeTime=Number(scrub.value);
-            if(routeTime>=Number(scrub.max))routeTime=0;
+            if(loopEnd!==null && (routeTime<loopStart || routeTime>=loopEnd))routeTime=loopStart;
+            else if(routeTime>=Number(scrub.max))routeTime=0;
             routeLast=performance.now();
             playRoute.textContent='Pause route';
             routeFrame=requestAnimationFrame(advanceRoute);
         };
         document.getElementById('lab-rewind').onclick=()=>{
             stopRoute();
-            scrub.value=0;
+            scrub.value=loopStart ?? 0;
             drawDeck();
         };
         const voteToggle=document.getElementById('lab-vote');
         let previewRoute=[], previewName='';
         function refreshRoute(){
-            stopRoute();
+            setSegment(null);
             const practiceRoute=mapToggle.checked || voteToggle.checked;
             const saved=readLab(practiceRoute?'stormline_practice_route':'stormline_route');
             const frames=saved ?? readLab('apex_ghost_run');
@@ -7744,6 +7790,11 @@
             previewName=!saved?'V2':practiceRoute?'Practice':'Standard';
             document.getElementById('lab-route').hidden=!previewRoute.length;
             if(previewRoute.length){
+                routeLengths=[0];
+                for(let i=1;i<previewRoute.length;i++){
+                    const a=previewRoute[i-1].p,b=previewRoute[i].p;
+                    routeLengths.push(routeLengths[i-1]+Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]));
+                }
                 scrub.max=previewRoute.at(-1).t-previewRoute[0].t;
                 scrub.value=0;
             }
@@ -7771,6 +7822,9 @@
             c.fillStyle='white';c.fill();c.stroke();
             const readout=`${previewName} · ${Number(scrub.value).toFixed(1)} / ${Number(scrub.max).toFixed(1)}s · height ${y.toFixed(1)}m`;
             document.getElementById('lab-clock').textContent=readout;
+            const speed=a===b?0:(routeLengths[i+1]-routeLengths[i])/(b.t-a.t);
+            const covered=routeLengths[i]+speed*(t-a.t);
+            document.getElementById('lab-motion').textContent=`${covered.toFixed(1)} / ${routeLengths[end].toFixed(1)}m · ${speed.toFixed(1)} m/s`;
             scrub.setAttribute('aria-valuetext',readout);
         }
         scrub.oninput=()=>{stopRoute();drawDeck()};
