@@ -633,6 +633,7 @@
         }
         .race-code { margin:8px auto; color:#ffcf93; font:600 14px system-ui }
         .race-code summary { cursor:pointer; padding:8px }
+        .race-code [hidden] { display:none }
         .race-code input { display:block; margin:6px auto; padding:10px; width:100%; box-sizing:border-box; font:16px monospace }
         #gameOverMenu .menu-container { width:min(94vw,560px); box-sizing:border-box }
         #sectors { color:#fff5da; font:14px system-ui; font-variant-numeric:tabular-nums }
@@ -762,6 +763,10 @@
                     <span id="rivalNote" role="status"></span>
                     <button class="menu-button secondary" type="submit">Race their splits</button>
                 </form>
+                <button class="menu-button secondary" id="openGhost">Load truck ghost</button>
+                <input type="file" id="ghostFile" accept=".json,application/json" hidden>
+                <div id="ghostNote" role="status"></div>
+                <button class="menu-button secondary" id="raceGhost" hidden>Race this ghost</button>
             </details>
             <small>Daily nitro: collect coins and skim obstacles to refill.</small>
             <button class="menu-button secondary" id="helpButton">How to Play</button>
@@ -804,6 +809,7 @@
                 <label>Challenge a friend with this run<input id="runCode" readonly onclick="this.select()"></label>
                 <button class="menu-button secondary" id="copyRun">Copy sprint code</button>
                 <button class="menu-button secondary" id="copyRaceLink" hidden>Copy challenge link</button>
+                <button class="menu-button secondary" id="saveGhost" hidden>Export truck ghost</button>
             </div>
             <button class="menu-button secondary" id="mainMenuButton">Main Menu</button>
         </div>
@@ -1088,12 +1094,14 @@
         }
 
         function exportData() {
-            const dataStr = JSON.stringify(gameData, null, 2);
+            downloadJSON(`monster-truck-mayhem-${new Date().toISOString().split('T')[0]}.json`,JSON.stringify(gameData,null,2));
+        }
+        function downloadJSON(name,dataStr) {
             const dataBlob = new Blob([dataStr], {type: 'application/json'});
             const url = URL.createObjectURL(dataBlob);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `monster-truck-mayhem-${new Date().toISOString().split('T')[0]}.json`;
+            link.download = name;
             link.click();
             URL.revokeObjectURL(url);
         }
@@ -1101,6 +1109,7 @@
         function validateGameData(data) {
             // Security: Validate structure before merging
             if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+            if (data.format==='mayhem-drive-v1') return false;
             if (data.highScore !== undefined && typeof data.highScore !== 'number') return false;
             if (data.totalGames !== undefined && typeof data.totalGames !== 'number') return false;
             if (data.totalDistance !== undefined && typeof data.totalDistance !== 'number') return false;
@@ -1230,18 +1239,58 @@
 
         const rivalCode = document.getElementById('rivalCode');
         const rivalNote = document.getElementById('rivalNote');
-        function previewChallenge() {
-            const code = rivalCode.value.trim().toLowerCase();
-            rivalNote.textContent = 'Use a complete sprint code from a finished race.';
+        function parseChallenge(text) {
+            if(typeof text!=='string')return;
+            const code = text.trim().toLowerCase();
             if (!/^mt1-\d{4}-\d{2}-\d{2}(?:\.[0-9a-z]{1,4}){10}$/.test(code)) return;
             const [header,...values] = code.split('.');
             const date = header.slice(4);
             if (!Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date) return;
             const times = values.map(value=>parseInt(value,36)/TARGET_FPS);
             if (!times.every((s,i)=>s>(i?times[i-1]:0) && s<=600)) return;
-            rivalNote.textContent = `${date} · Beat ${times[9].toFixed(2)}s over 1 km`;
             return {date,times};
         }
+        function previewChallenge() {
+            const challenge=parseChallenge(rivalCode.value);
+            rivalNote.textContent=challenge?`${challenge.date} · Beat ${challenge.times[9].toFixed(2)}s over 1 km`:
+                'Use a complete sprint code from a finished race.';
+            return challenge;
+        }
+        const saveGhost=document.getElementById('saveGhost');
+        const ghostFile=document.getElementById('ghostFile');
+        const raceGhost=document.getElementById('raceGhost');
+        const ghostNote=document.getElementById('ghostNote');
+        let stagedGhost=null,ghostRead=0;
+        saveGhost.onclick=()=>downloadJSON(`mayhem-${sprintDate}-ghost.json`,
+            JSON.stringify({format:'mayhem-drive-v1',code:runCode.value,drive}));
+        document.getElementById('openGhost').onclick=()=>ghostFile.click();
+        ghostFile.onchange=async()=>{
+            const [file]=ghostFile.files;
+            ghostFile.value='';
+            if(!file)return;
+            const read=++ghostRead;
+            stagedGhost=null;
+            raceGhost.hidden=true;
+            ghostNote.textContent='Reading ghost…';
+            let data;
+            if(file.size<=128*1024)try {data=JSON.parse(await file.text())} catch {}
+            if(read!==ghostRead || gameState!=='menu')return;
+            const challenge=parseChallenge(data?.code);
+            if(data?.format!=='mayhem-drive-v1' || !challenge || !validDrive(data.drive,challenge.times[9]) ||
+                !challenge.times.every((t,i)=>{
+                    const tick=Math.round(t*TARGET_FPS),line=(i+1)*10000;
+                    return data.drive[tick-1][0]<=line && data.drive[tick][0]>=line;
+                })){
+                ghostNote.textContent='Invalid truck ghost. Choose a finished Mayhem replay up to 128 KB.';
+                return;
+            }
+            stagedGhost={...challenge,drive:data.drive};
+            ghostNote.textContent=`${challenge.date} · Recorded truck · ${challenge.times[9].toFixed(2)}s`;
+            raceGhost.hidden=false;
+        };
+        raceGhost.onclick=()=>{
+            if(stagedGhost && gameState==='menu')startGame(stagedGhost.date,stagedGhost.times,stagedGhost.drive);
+        };
         rivalCode.oninput = previewChallenge;
         document.getElementById('raceFriend').onsubmit = event=>{
             event.preventDefault();
@@ -1339,12 +1388,14 @@
             nextRow += 22 + Math.floor(courseRandom()*15);
         }
 
-        function startGame(date = '', opponent = null) {
+        function startGame(date = '', opponent = null,opponentDrive=null) {
+            ghostRead++;
+            if(!stagedGhost)ghostNote.textContent='';
             rival = opponent;
             sprintDate = date;
             splits = [];
             bestSplits = null;
-            bestDrive=null;
+            bestDrive=opponentDrive;
             drive=[[0,0]];
             splitDisplay.hidden = !date;
             splitDisplay.dataset.pace = '';
@@ -1442,7 +1493,7 @@
         }
 
         function restartGame() {
-            startGame(sprintDate,rival);
+            startGame(sprintDate,rival,rival?bestDrive:null);
         }
 
         function gameOver() {
@@ -1477,6 +1528,7 @@
                 }
             }
             document.getElementById('sendRace').hidden = !finished;
+            saveGhost.hidden=!finished || !validDrive(drive,seconds);
             copyRun.textContent = 'Copy sprint code';
             copyRaceLink.textContent = 'Copy challenge link';
             runCode.value = finished ? `MT1-${sprintDate}.` + splits.map(s=>Math.round(s*TARGET_FPS).toString(36)).join('.') : '';
@@ -1906,7 +1958,7 @@
             if (sprintDate) recordSplit();
             if (sprintDate && distance >= 1000) {
                 distance = 1000;
-                if(!rival)recordDrive();
+                recordDrive();
                 return gameOver();
             }
             const newLevel = Math.floor(distance / CONFIG.LEVEL_DISTANCE) + 1;
@@ -1918,7 +1970,7 @@
             // Update truck position
             truck.x += (truck.targetX - truck.x) * CONFIG.MOVEMENT_SMOOTHING;
             truck.rotation = (truck.targetX - truck.x) * 0.002;
-            if(sprintDate && !rival)recordDrive();
+            if(sprintDate)recordDrive();
 
             // Keep truck on road
             const roadCenter = canvas.width / 2;
