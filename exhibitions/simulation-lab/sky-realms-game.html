@@ -396,6 +396,9 @@
         #lap-sectors p { margin:12px 0; font-size:14px }
         #lap-sectors .gain { color:#75f8cd }
         #lap-sectors .loss { color:#ffbd80 }
+        #lap-files { margin:12px 0; border-top:1px solid #34506b; padding-top:10px }
+        #lap-files button { margin:3px; font-size:13px; padding:8px }
+        #lap-note { color:#ffcb91; font-size:14px }
         @media(max-width:720px){#pause-sky{left:135px;top:12px;padding:8px}}
         #thumbs { display:none }
         @media (pointer:coarse) {
@@ -477,6 +480,14 @@
                 <button id="resume-sky" autofocus>Resume</button>
                 <button id="restart-lap" hidden>Restart lap</button>
                 <button onclick="returnToMenu()">Leave flight</button>
+                <div id="lap-files" hidden>
+                    <button id="export-lap">Export best ghost</button>
+                    <button id="import-lap">Load rival JSON</button>
+                    <input hidden type="file" id="lap-file" accept=".json,application/json">
+                    <p id="lap-note" role="status"></p>
+                    <button id="race-rival" hidden>Restart against rival</button>
+                    <button id="clear-rival" hidden>Restart against best</button>
+                </div>
             </dialog>
             <div id="thumbs">
                 <button id="move-pad">Move<i></i></button>
@@ -727,16 +738,20 @@
         const split = document.getElementById('circuit');
         let gate, target = 0, started = null, best = Infinity, finish = '', nextChart = 0;
         let recordLap = null, lap = null, comparison = '', ghostIndex = 0;
+        let rival=null, pendingRival=null;
+        function validLap(replay){
+            return Number.isFinite(replay?.time) && replay.time>0 && Array.isArray(replay.splits) &&
+                replay.splits.length === route.length-1 &&
+                replay.splits.every((s,i,a)=>Number.isFinite(s) && s>(a[i-1] || 0) && s<replay.time) &&
+                Array.isArray(replay.points) && replay.points.length <= 1801 &&
+                replay.points.every((p,i,a)=>Array.isArray(p) && (p.length===3 || (p.length===4 && Math.abs(p[3])<500)) && p.every(Number.isFinite) &&
+                    (i ? p[0]>a[i-1][0] : p[0]===0) && p[0]<=replay.time && Math.abs(p[1])<500 && Math.abs(p[2])<500);
+        }
         try {
             const saved = Number(localStorage.getItem(lapKey));
             if (saved > 0 && Number.isFinite(saved)) best = saved;
             const replay = JSON.parse(localStorage.getItem(lapKey + ':replay'));
-            if (replay?.time === best && Array.isArray(replay.splits) &&
-                replay.splits.length === route.length-1 &&
-                replay.splits.every((s,i,a)=>Number.isFinite(s) && s>(a[i-1] || 0) && s<best) &&
-                Array.isArray(replay.points) && replay.points.length <= 1801 &&
-                replay.points.every((p,i,a)=>Array.isArray(p) && (p.length===3 || (p.length===4 && Math.abs(p[3])<500)) && p.every(Number.isFinite) &&
-                    (i ? p[0]>a[i-1][0] : p[0]===0) && p[0]<=best && Math.abs(p[1])<500 && Math.abs(p[2])<500)) {
+            if (replay?.time === best && validLap(replay)) {
                 recordLap = replay;
             }
         } catch {}
@@ -747,7 +762,7 @@
 
         let pacePilot;
         function updatePace(seconds) {
-            const points = recordLap?.points;
+            const points = (rival || recordLap)?.points;
             if (started === null || !points?.length || seconds > points[points.length-1][0]) {
                 if (pacePilot) pacePilot.visible = false;
                 return;
@@ -848,18 +863,19 @@
                     started = crossed;
                     lap = {splits:[],points:[[0,point.x,point.z,point.y]]};
                     ghostIndex = 0;
-                    comparison = recordLap?.points.length ? '\nPink pilot: best lap' : '';
+                    comparison = rival ? '\nPink pilot: rival' : recordLap?.points.length ? '\nPink pilot: best lap' : '';
                 } else if (!target) {
                     const seconds = (crossed-started)/1000;
                     finish = `${seconds.toFixed(2)}s ${seconds < best ? '· NEW BEST' : '· FINISH'}`;
                     addChatMessage('Sky Circuit', finish + (best < Infinity ? ` · ${paceDelta(seconds-best)}` : ''));
-                    if(timeTrial)showLapReport([...lap.splits,seconds],recordLap);
+                    if(timeTrial)showLapReport([...lap.splits,seconds],rival || recordLap);
                     if (seconds < best) {
                         best = seconds;
                         if (lap.points.at(-1)?.[0]>=seconds) lap.points.pop();
                         if (lap.points.length < 1801) lap.points.push([seconds,point.x,point.z,point.y]);
                         else lap.points = [];
                         recordLap = {...lap,time:seconds};
+                        document.getElementById('export-lap').disabled=!lap.points.length;
                         try {
                             localStorage.setItem(lapKey, String(best));
                             localStorage.setItem(lapKey + ':replay', JSON.stringify(recordLap));
@@ -869,7 +885,7 @@
                 } else {
                     const seconds = (crossed-started)/1000;
                     lap.splits.push(seconds);
-                    if (recordLap) comparison = '\n' + paceDelta(seconds-recordLap.splits[target-1]);
+                    if (rival || recordLap) comparison = '\n' + paceDelta(seconds-(rival || recordLap).splits[target-1]);
                 }
                 if (started !== null) target = (target+1) % route.length;
                 placeGate();
@@ -885,7 +901,7 @@
                 lap.points.push([elapsed,+x.toFixed(2),+z.toFixed(2),+player.position.y.toFixed(2)]);
             }
             const distance = Math.round(Math.hypot(x-gate.position.x,z-gate.position.z));
-            const record = best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` : 'Enter the gold ring';
+            const record = rival ? `Rival ${rival.time.toFixed(2)}s` : best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` : 'Enter the gold ring';
             const bearing = guideToGate(x,z);
             split.textContent = started === null ? `Sky Circuit · ${bearing}${distance}m\n${finish || record}` :
                 `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${bearing}${distance}m\n${elapsed.toFixed(2)}s${comparison}`;
@@ -1327,13 +1343,55 @@
         };
 
         const skyBreak = document.getElementById('sky-break');
+        const lapFile=document.getElementById('lap-file');
+        const lapNote=document.getElementById('lap-note');
+        const raceRival=document.getElementById('race-rival');
+        let lapRead=0;
+        document.getElementById('export-lap').onclick=()=>{
+            if(!recordLap?.points.length)return;
+            const {time,splits,points}=recordLap;
+            const data=JSON.stringify({format:'sky-circuit-v1',time,splits,points});
+            const link=document.createElement('a');
+            link.download='sky-circuit-'+best.toFixed(2)+'s.json';
+            link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+            link.click();
+            setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+        };
+        document.getElementById('import-lap').onclick=()=>lapFile.click();
+        lapFile.onchange=async()=>{
+            const [file]=lapFile.files;
+            lapFile.value='';
+            if(!file)return;
+            const read=++lapRead;
+            pendingRival=null;
+            raceRival.hidden=true;
+            let data;
+            if(file.size<=256*1024){
+                try {data=JSON.parse(await file.text())} catch {}
+            }
+            if(read!==lapRead || !skyBreak.open)return;
+            if(data?.format!=='sky-circuit-v1' || !validLap(data) || data.points.length<2 || data.points.at(-1)[0]!==data.time){
+                lapNote.textContent='Choose a complete Sky Circuit ghost under 256 KB. No change made.';
+                return;
+            }
+            pendingRival=data;
+            lapNote.textContent=`Rival: ${data.time.toFixed(2)}s. Your own record stays separate.`;
+            raceRival.hidden=false;
+        };
+        raceRival.onclick=()=>{
+            if(!pendingRival)return;
+            rival=pendingRival;
+            restartLap();
+        };
+        document.getElementById('clear-rival').onclick=()=>{rival=null;restartLap()};
         const lapSectors=document.getElementById('lap-sectors');
         function showLapReport(times,previous){
             pauseSky();
             document.getElementById('pause-title').textContent='Sky Circuit';
             document.getElementById('sky-progress').textContent=finish;
             const benchmark=previous && [...previous.splits,previous.time];
-            document.getElementById('lap-reference').textContent=benchmark?'vs prior best':'Elapsed';
+            document.getElementById('lap-reference').textContent=rival?'vs rival':benchmark?'vs prior best':'Elapsed';
+            if(rival)document.getElementById('sky-progress').textContent+=`\n${paceDelta(times.at(-1)-rival.time)} vs rival`;
             const body=lapSectors.querySelector('tbody');
             body.replaceChildren();
             const sector=(list,i)=>list[i]-(list[i-1]??0);
@@ -1357,7 +1415,7 @@
                 if(difference>lost){lost=difference;leg=heading.textContent}
             });
             lapSectors.querySelector('p').textContent=!benchmark?'First sector record. Race your pink ghost next lap.':
-                lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every previous sector.';
+                lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every reference sector.';
             lapSectors.hidden=false;
             skyBreak.scrollTop=0;
         }
@@ -1382,6 +1440,11 @@
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
+            document.getElementById('lap-files').hidden=!timeTrial;
+            document.getElementById('export-lap').disabled=!recordLap?.points.length;
+            document.getElementById('clear-rival').hidden=!rival;
+            lapNote.textContent=rival?`Rival: ${rival.time.toFixed(2)}s`:'';
+            raceRival.hidden=true;
             lapSectors.hidden=true;
             document.getElementById('pause-title').textContent='Flight paused';
             gameState = 'paused';
@@ -1398,6 +1461,8 @@
         }
         function resumeSky() {
             if (gameState !== 'paused' || document.hidden) return;
+            lapRead++;
+            pendingRival=null;
             lastTime = performance.now();
             pausedDuration += lastTime - pauseAt;
             skyBreak.close();
