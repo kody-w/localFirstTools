@@ -645,8 +645,8 @@
         #sectors .gain { color:#8dffb4 }
         #sectors .loss { color:#ffbd83 }
         #driveReview { margin-bottom:12px; line-height:1.5 }
-        #driveMap { display:block; width:100%; background:#101821; border-radius:6px }
-        #driveMetres { width:100%; min-height:36px; accent-color:#6fffe5 }
+        #driveMap,#retryMap { display:block; width:100%; background:#101821; border-radius:6px }
+        #driveMetres,#retryTick { width:100%; min-height:36px; accent-color:#6fffe5 }
         #driveReadout { display:block; font-size:13px }
         #driveReview button,#driveSpeed { padding:8px; min-height:40px; background:#1d3541; color:#fff5da; border:1px solid #546275; border-radius:6px }
         #sectors tbody button { background:none; color:#86f5e1; padding:8px 0; border:none; font:inherit; text-decoration:underline; cursor:pointer }
@@ -823,6 +823,13 @@
                     <button id="driveTakeover" type="button" hidden></button>
                     <button id="driveFinish" type="button" hidden>Practice to finish</button>
                     <output id="practiceResult" role="status"></output>
+                    <div id="retryFilm" hidden>
+                        <div>Original vs practice</div>
+                        <canvas id="retryMap" width="720" height="420" aria-label="Original on left, practice on right"></canvas>
+                        <input id="retryTick" type="range" min="0" aria-label="Time from rewind">
+                        <button type="button" id="retryPlay">Play comparison</button>
+                        <output id="retryTime" for="retryTick"></output>
+                    </div>
                     <button id="driveFull" type="button" hidden>Return to full race</button>
                 </div>
                 <table>
@@ -1231,6 +1238,7 @@
             if(!sectorStarts[splits.length])sectorStarts[splits.length]=rewindFrames[tick%rewindFrames.length];
         }
         let practiceTail=null;
+        let retry=null;
         function takeWheel(tick,goal,sector=null,tail=false){
             const saved=sector===null?rewindFrames[tick%rewindFrames.length]:sectorStarts[sector];
             if(gameState!=='gameover'||saved?.tick!==tick)return;
@@ -1238,6 +1246,7 @@
             practiceSector=sector;
             practiceGoal=goal;
             practiceTail=tail?{tick,distance:saved.distance}:null;
+            retry={tick,frames:[drive[tick]],rows:[]};
             const shift=canvas.width/2-saved.center;
             const restore=items=>items.map(item=>({...item,x:item.x+shift}));
             obstacles=restore(saved.obstacles);
@@ -1248,6 +1257,7 @@
             truck.targetX+=shift;
             ({distance,score,difficulty,level,lives,raceTime,courseState,nextRow,nitro,boostActive,activePowerup,powerupTimer}=saved);
             road.offset=saved.offset;
+            for(const obs of obstacles)recordHazard(obs);
             slowMotion={...saved.slowMotion};
             Object.assign(comboState,saved.combo);
             nearMissState.lastNearMissTime=saved.nearMiss;
@@ -1291,6 +1301,8 @@
                 practiceResult.textContent=`Practice ${time.toFixed(2)}s · `+(delta?
                     `${(Math.abs(delta)/TARGET_FPS).toFixed(2)}s ${delta<0?'faster':'slower'} than your run`:'Matched your run');
             }
+            compareRetry(retry,practiceSector,!!tail,cleared);
+            retry=null;
             practiceSector=null;
             activeFocusTrap=trapFocus(menu);
             (tail?driveFinish:takeover).focus();
@@ -1305,12 +1317,12 @@
                     y>=-4000&&y<=2000&&(!i||y>=a[i-1])))?rows:[];
         }
         function recordHazard(obs){
-            const tick=drive.length-1;
+            const tick=(retry?.frames??drive).length-1;
             const y=Math.round((obs.y-truck.y)*10);
             if(y < -4000||y>2000||tick>=driveLimit)return;
             if(!obs.trace){
                 obs.trace=[obs.type,Math.sign(obs.x-canvas.width/2),tick,[]];
-                hazards.push(obs.trace);
+                (retry?.rows??hazards).push(obs.trace);
             }
             const [,,start,positions]=obs.trace;
             while(positions.length<tick-start)positions.push(positions.at(-1));
@@ -1318,12 +1330,13 @@
         }
         const driveLimit=120*TARGET_FPS;
         function recordDrive(){
-            const tick=Math.round(raceTime/FRAME_DURATION);
+            const tick=Math.round(raceTime/FRAME_DURATION)-(retry?.tick??0);
+            const frames=retry?.frames??drive;
             if(tick>driveLimit)return;
             // Slow motion repeats the previous pose on skipped simulation ticks.
-            while(drive.length<tick)drive.push(drive.at(-1));
+            while(frames.length<tick)frames.push(frames.at(-1));
             const lane=(truck.x-canvas.width/2)/Math.max(1,(road.width-truck.width)/2);
-            drive.push([Math.round(distance*100),Math.max(-1000,Math.min(1000,Math.round(lane*1000)))]);
+            frames.push([Math.round(distance*100),Math.max(-1000,Math.min(1000,Math.round(lane*1000)))]);
         }
         function validDrive(frames,time){
             return Array.isArray(frames) && frames.length===Math.round(time*TARGET_FPS)+1 &&
@@ -1448,10 +1461,13 @@
         const drivePlay=document.getElementById('drivePlay');
         const driveSpeed=document.getElementById('driveSpeed');
         let driveFrame=null;
+        const retryFilm=document.getElementById('retryFilm');
+        const retryPlay=document.getElementById('retryPlay');
         function pauseDrive(){
             cancelAnimationFrame(driveFrame);
             driveFrame=null;
             drivePlay.textContent='Play';
+            retryPlay.textContent='Play comparison';
         }
         document.getElementById('sectors').addEventListener('toggle',event=>{
             if(!event.target.open)pauseDrive();
@@ -1503,11 +1519,42 @@
             c.fillStyle=tint;c.textAlign='center';c.font='bold 24px system-ui';
             c.fillText(`${name} · ${(cm/100).toFixed(1)}m`,cx,33,width-12);
         }
-        function playDrive(first,last,loop,cursor,draw){
-            if(driveFrame!==null)return pauseDrive();
+        function compareRetry({tick,frames,rows},sector,tail,cleared){
+            const end=tail||sector===null?drive.length-1:Math.round(splits[sector]*TARGET_FPS);
+            const original=drive.slice(tick,end+1);
+            const last=Math.max(original.length,frames.length)-1;
+            const slider=document.getElementById('retryTick'),label=document.getElementById('retryTime');
+            const c=document.getElementById('retryMap').getContext('2d');
+            retryFilm.hidden=false;
+            slider.max=last;
+            let cursor=0;
+            function draw(time){
+                cursor=time;
+                const at=Math.floor(time),a=Math.min(at,original.length-1),b=Math.min(at,frames.length-1);
+                slider.value=at;
+                const oldEnd=a===original.length-1,newEnd=b===frames.length-1;
+                const impact=splits.length<10&&(tail||sector===null);
+                drawRoadReplay(c,original,a,180,360,'#ff98ed',oldEnd&&impact?'Impact':'Original',hazards,tick);
+                drawRoadReplay(c,frames,b,540,360,'#6fffe5',newEnd&&!cleared?'Impact':'Practice',rows,0);
+                const gap=(frames[b][0]-original[a][0])/100;
+                const status=oldEnd&&newEnd?'Both ended':oldEnd?'Original ended':newEnd?'Practice ended':
+                    gap?`${Math.abs(gap).toFixed(2)}m ${gap>0?'ahead':'behind'}`:'Even';
+                label.textContent=`+${(at/TARGET_FPS).toFixed(2)}s · ${status}`;
+                slider.setAttribute('aria-valuetext',label.textContent);
+            }
+            slider.oninput=()=>{pauseDrive();draw(slider.valueAsNumber)};
+            retryPlay.onclick=()=>playDrive(0,last,false,cursor,draw,retryPlay);
+            draw(0);
+        }
+        function playDrive(first,last,loop,cursor,draw,button=drivePlay){
+            if(driveFrame!==null){
+                const same=button.textContent==='Pause';
+                pauseDrive();
+                if(same)return;
+            }
             if(cursor>=last)cursor=first;
             let previous=performance.now();
-            drivePlay.textContent='Pause';
+            button.textContent='Pause';
             function advance(now){
                 if(gameState!=='gameover'||!document.getElementById('sectors').open||document.hidden)return pauseDrive();
                 cursor+=Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000;
@@ -1521,6 +1568,7 @@
         }
         function reviewDrive(index){
             pauseDrive();
+            retryFilm.hidden=true;
             driveFinish.hidden=takeover.hidden=true;
             practiceResult.textContent='';
             const panel=document.getElementById('driveReview');
@@ -1624,6 +1672,7 @@
             function selectSector(i){
                 pauseDrive();
                 sector=i;
+                retryFilm.hidden=true;
                 practiceResult.textContent='';
                 buttons.forEach((button,j)=>button.setAttribute('aria-pressed',String(i===j)));
                 if(crashed&&i===null)return reviewCrash(impact);
@@ -1806,6 +1855,7 @@
 
         function startGame(date = '', opponent = null,opponentDrive=null,opponentHazards=[]) {
             practiceGoal=practiceSector=practiceTail=null;
+            retry=null;
             sectorStarts.length=0;
             rewindFrames.fill(undefined);
             ghostRead++;
@@ -2370,7 +2420,7 @@
             if (sprintDate&&practiceGoal===null) recordSplit();
             if (sprintDate && distance >= 1000) {
                 distance = 1000;
-                if(practiceGoal===null)recordDrive();
+                recordDrive();
                 return gameOver();
             }
             const newLevel = Math.floor(distance / CONFIG.LEVEL_DISTANCE) + 1;
@@ -2382,7 +2432,7 @@
             // Update truck position
             truck.x += (truck.targetX - truck.x) * CONFIG.MOVEMENT_SMOOTHING;
             truck.rotation = (truck.targetX - truck.x) * 0.002;
-            if(sprintDate&&practiceGoal===null)recordDrive();
+            if(sprintDate)recordDrive();
 
             // Keep truck on road
             const roadCenter = canvas.width / 2;
@@ -2461,7 +2511,7 @@
             for (let i = obstacles.length - 1; i >= 0; i--) {
                 const obs = obstacles[i];
                 obs.y += obstacleSpeed + CONFIG.OBSTACLE_SPEED_BONUS;
-                if(sprintDate&&practiceGoal===null)recordHazard(obs);
+                if(sprintDate)recordHazard(obs);
 
                 if (!obs.hit && checkCollision(truck, obs)) {
                     if (!truck.invulnerable) {
