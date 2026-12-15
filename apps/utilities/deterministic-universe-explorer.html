@@ -163,7 +163,7 @@
                 </form>
                 <div class="button-row">
                     <button id="export-btn" type="button">Export JSON</button>
-                    <label class="file-button">Import JSON<input id="import-file" type="file" accept=".json,application/json" aria-label="Import universe JSON"></label>
+                    <label class="file-button">Import JSON / PNG<input id="import-file" type="file" accept=".json,application/json,.png,image/png" aria-label="Import universe JSON or original waypoint PNG"></label>
                 </div>
                 <div class="button-row">
                     <label class="file-button">Wear Model Lab JSON<input id="suit-file" type="file" accept=".json,application/json" aria-label="Wear Model Lab explorer JSON"></label>
@@ -206,6 +206,7 @@
         </div>
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
+        <button id="photo-spot" style="pointer-events:auto;width:auto">Photo PNG</button>
         <button id="survey-toggle">Start survey</button>
         <button id="survey-card" hidden>Field map PNG</button>
         <button id="ground-view">First person</button>
@@ -1619,10 +1620,9 @@
             label('Dashed: survey circuit',734,676,19);
             label('160 m across  /  +X right  /  +Z down',48,774,19);
             label(locationHash().split('/at/')[0]+`/at/${home.x},${home.z}`,734,735,18,'#7dfaff');
-            const link=document.createElement('a');
-            link.download=`survey-${STATE.seed}-${STATE.currentPlanet.name}-${home.x}-${home.z}.png`;
-            link.href=canvas.toDataURL('image/png');
-            link.click();
+            const origin=`${home.x},${home.z}`;
+            saveTravelPNG(canvas,`survey-${STATE.seed}-${STATE.currentPlanet.name}-${home.x}-${home.z}.png`,
+                locationHash().split('/at/')[0]+`/at/${origin}/survey/${origin}/4`);
         };
         const profile=document.getElementById('leg-profile').getContext('2d');
         const section=new Float64Array(101);
@@ -2240,8 +2240,70 @@
             travel(Number(value), '#galaxy');
         });
         document.getElementById('save-spot').onclick = ()=>document.getElementById('export-btn').click();
+        const waypoint=location=>({version:1,seed:STATE.seed,location});
+        const pngKey='tEXtUniverseWaypoint\0';
+        function pngCRC(bytes){
+            let crc=-1;
+            for(const byte of bytes){
+                crc^=byte;
+                for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+            }
+            return (crc^-1)>>>0;
+        }
+        function saveTravelPNG(canvas,name,hash){
+            // Keep the ASCII waypoint immediately after IHDR so importing never decodes image pixels.
+            const payload=new TextEncoder().encode(pngKey+JSON.stringify(waypoint(hash)));
+            const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
+            view.setUint32(0,payload.length-4);
+            chunk.set(payload,4);
+            view.setUint32(payload.length+4,pngCRC(payload));
+            canvas.toBlob(blob=>{
+                if(!blob)return;
+                const file=new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:'image/png'});
+                const link=document.createElement('a');
+                link.href=URL.createObjectURL(file);
+                link.download=name;
+                link.click();
+                setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+            },'image/png');
+        }
+        async function readTravelPNG(file){
+            const header=await file.slice(0,1024).arrayBuffer();
+            const view=new DataView(header);
+            if(header.byteLength>=45&&view.getUint32(0)===0x89504e47&&view.getUint32(4)===0x0d0a1a0a&&
+                view.getUint32(8)===13&&view.getUint32(12)===0x49484452){
+                const length=view.getUint32(33)+4;
+                if(length+41<=header.byteLength){
+                    const payload=new Uint8Array(header,37,length);
+                    const text=new TextDecoder().decode(payload);
+                    if(text.startsWith(pngKey)&&view.getUint32(37+length)===pngCRC(payload))
+                        return JSON.parse(text.slice(pngKey.length));
+                }
+            }
+            throw new Error('No intact waypoint. Use an original Photo PNG or Field map PNG.');
+        }
+        document.getElementById('photo-spot').onclick=()=>{
+            if(STATE.transitioning||STATE.view!=='SURFACE')return;
+            const source=renderer.domElement,photo=document.createElement('canvas');
+            const scale=Math.min(1,1920/Math.max(source.width,source.height));
+            photo.width=Math.round(source.width*scale);
+            const height=Math.round(source.height*scale),unit=Math.min(1.5,photo.width/560);
+            photo.height=height+Math.ceil(unit*114);
+            const c=photo.getContext('2d'),hash=locationHash();
+            composer.render(0);
+            c.drawImage(source,0,0,photo.width,height);
+            c.translate(0,height);c.scale(unit,unit);
+            c.fillStyle='#061522';c.fillRect(0,0,photo.width/unit,116);
+            c.fillStyle='#7dfaff';c.font='bold 24px monospace';
+            c.fillText(`${STATE.currentPlanet.name} / ${STATE.currentPlanet.type}`,18,34,photo.width/unit-36);
+            c.fillStyle='#ffcf77';c.font='bold 17px monospace';
+            c.fillText(`SEED ${STATE.seed}  /  ${Math.round(STATE.player.position.y-1)} m  /  IMPORT PNG TO RETURN`,18,65,photo.width/unit-36);
+            c.fillStyle='#e0f6ff';c.font='16px monospace';
+            c.fillText(hash,18,94,photo.width/unit-36);
+            saveTravelPNG(photo,`surface-${STATE.seed}-${STATE.currentPlanet.name}.png`,hash);
+        };
         document.getElementById('export-btn').addEventListener('click', () => {
-            const data = JSON.stringify({ version: 1, seed: STATE.seed, location: locationHash() }, null, 2);
+            const data = JSON.stringify(waypoint(locationHash()), null, 2);
             const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
             const link = document.createElement('a');
             link.href = url;
@@ -2253,8 +2315,9 @@
             const file = event.target.files[0];
             if (!file) return;
             try {
-                if (file.size > 65536) throw new Error('Travel data must be smaller than 64 KB.');
-                const data = JSON.parse(await file.text());
+                const png=file.type==='image/png'||/\.png$/i.test(file.name);
+                if (!png&&file.size > 65536) throw new Error('Travel data must be smaller than 64 KB.');
+                const data = png?await readTravelPNG(file):JSON.parse(await file.text());
                 if (!data || data.version !== 1 || !Number.isInteger(data.seed) || !validSeed(data.seed) || typeof data.location !== 'string' || !parseLocation(data.location)) {
                     throw new Error('Invalid travel data. Import a version 1 universe export.');
                 }
