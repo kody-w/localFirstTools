@@ -434,6 +434,18 @@ def test_qr_matches_independently_decoded_matrix_and_pixel_vectors(text, module_
     """.replace("VECTOR", json.dumps([text, module_hash, pixel_hash, size])))
 
 
+def test_networked_world_room_qr_matches_decoded_vector():
+    page = (ROOT / "apps/p2p-world/networked-world.html").read_text()
+    encoder = page[page.index("var qrcodegen ="):page.index("// ===== END QR CODE LIBRARY")]
+    text, expected, _, _ = QR_VECTORS[0]
+    result = subprocess.check_output(["node", "-e", encoder + r"""
+        const qr = qrcodegen.QrCode.encodeText(process.argv[1], qrcodegen.Ecc.MEDIUM);
+        const matrix = qr.modules.map(row => row.map(bit => bit ? '1' : '0').join('')).join('\n');
+        process.stdout.write(require('node:crypto').createHash('sha256').update(matrix).digest('hex'));
+    """, text], text=True)
+    assert result == expected
+
+
 def test_qr_rejects_capacity_and_parameter_errors_instead_of_looping():
     run_scenario(r"""
         const {QrCode, QrSegment, Ecc} = qrcodegen;
