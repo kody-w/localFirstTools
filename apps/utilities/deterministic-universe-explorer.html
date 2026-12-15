@@ -60,6 +60,9 @@
         #seed-form input { min-width: 0; width: 100%; color: #fff; background: #00131e; border: 1px solid #44717d; padding: 6px 8px; font: inherit; margin-top: 5px; }
         #seed-form button { width: 64px; }
         .button-row { display: flex; gap: 6px; }
+        #browse[hidden] { display:none }
+        #browse button { min-height:42px; padding:6px }
+        #ui { max-height:calc(100dvh - 80px); overflow:auto }
         .file-button { display: grid; place-items: center; position: relative; width: 100%; margin-top: 5px; padding: 8px 12px; box-sizing: border-box;
             background: rgba(0, 255, 255, 0.1); border: 1px solid #00ffff; color: #00ffff; text-transform: uppercase; font-size: 11px; letter-spacing: 1px; cursor: pointer; }
         #import-file { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -115,6 +118,10 @@
             <div class="data-row"><span>Universe Seed</span> <span id="seed-val" class="data-val">1337</span></div>
             <div class="data-row"><span>Current Scale</span> <span id="scale-val" class="data-val">GALAXY</span></div>
             <div class="data-row"><span>Coordinates</span> <span id="coords-val" class="data-val">0, 0, 0</span></div>
+            <div class="button-row" id="browse">
+                <button id="previous-object">← Previous</button>
+                <button id="next-object">Next star →</button>
+            </div>
             <details id="universe-controls">
                 <summary>Seed &amp; travel data</summary>
                 <form id="seed-form">
@@ -131,7 +138,7 @@
         </div>
         
         <div id="info-panel" class="panel" style="display:none;">
-            <h2 id="obj-name" style="margin:0 0 10px 0; font-size:16px; color:#00ffff;">Object Name</h2>
+            <h2 id="obj-name" aria-live="polite" style="margin:0 0 10px 0; font-size:16px; color:#00ffff;">Object Name</h2>
             <div id="obj-stats"></div>
             <button id="action-btn">Enter System</button>
             <button id="back-btn" type="button">Back</button>
@@ -256,7 +263,20 @@
         };
 
         const keys = {};
-        document.addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+        document.addEventListener('keydown', (e) => {
+            if (e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return;
+            keys[e.key.toLowerCase()] = true;
+            if (STATE.transitioning || restoring || e.repeat) return;
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') browse(e.key === 'ArrowLeft' ? -1 : 1);
+            if (e.key === 'Escape' && STATE.view !== 'SURFACE') goBack();
+            if (e.key === 'Enter' && !e.target.matches('button, summary, a') &&
+                STATE.view !== 'SURFACE' && document.getElementById('info-panel').style.display === 'block') {
+                document.getElementById('action-btn').click();
+            }
+        });
+        window.addEventListener('blur', () => {
+            for (const key in keys) keys[key] = false;
+        });
         document.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 
         document.getElementById('seed-val').textContent = STATE.seed;
@@ -1164,7 +1184,7 @@
             document.getElementById('instructions').style.display = 'none';
         };
 
-        window.addEventListener('click', onMouseClick);
+        renderer.domElement.addEventListener('click', onMouseClick);
         window.addEventListener('resize', () => {
             camera.aspect = window.innerWidth / window.innerHeight;
             camera.updateProjectionMatrix();
@@ -1189,21 +1209,32 @@
             else document.getElementById('info-panel').style.display = 'none';
         }
         function browse(step) {
+            if (STATE.transitioning || restoring) return;
             if (STATE.view === 'GALAXY') {
                 const near = starData.slice().sort((a, b) =>
                     Math.hypot(a.x - controls.target.x, a.y - controls.target.y, a.z - controls.target.z) -
                     Math.hypot(b.x - controls.target.x, b.y - controls.target.y, b.z - controls.target.z)).slice(0, 30);
-                pad.browse = (pad.browse + step + near.length) % near.length;
+                pad.browse = (near.indexOf(STATE.currentStar) + step + near.length) % near.length;
+                if (!near.includes(STATE.currentStar) && step < 0) pad.browse = near.length-1;
                 selectStar(near[pad.browse]);
             } else if (STATE.view === 'SYSTEM' && currentSystemPlanets.length) {
-                pad.browse = (pad.browse + step + currentSystemPlanets.length) % currentSystemPlanets.length;
+                const current = currentSystemPlanets.indexOf(STATE.currentPlanet);
+                pad.browse = current < 0 && step < 0 ? currentSystemPlanets.length - 1 :
+                    (current + step + currentSystemPlanets.length) % currentSystemPlanets.length;
                 selectPlanet(currentSystemPlanets[pad.browse]);
             }
+            document.getElementById('previous-object').onclick = () => browse(-1);
+            document.getElementById('next-object').onclick = () => browse(1);
         }
         function padStep(dt) {
             if (pad.vFrames > 0 && --pad.vFrames === 0) keys['v'] = false;
             const gp = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).find(Boolean);
-            if (!gp) return;
+            if (!gp) {
+                for (const k in pad.held) if (pad.held[k]) keys[k] = false;
+                pad.held = {};
+                pad.prev = [];
+                return;
+            }
             const dead = v => Math.abs(v || 0) < 0.2 ? 0 : v;
             const lx = dead(gp.axes[0]), ly = dead(gp.axes[1]), rx = dead(gp.axes[2]), ry = dead(gp.axes[3]);
             const down = gp.buttons.map(b => b.pressed);
@@ -1364,8 +1395,21 @@
             if (STATE.view === 'SYSTEM') return '#system/' + star;
             return '#' + STATE.view.toLowerCase() + '/' + star + '/p' + Math.max(0, currentSystemPlanets.indexOf(STATE.currentPlanet));
         }
+        let displayedView;
         function syncAddress() {
             if (STATE.transitioning || restoring) return;
+            if (displayedView !== STATE.view) {
+                displayedView = STATE.view;
+                document.getElementById('browse').hidden = !['GALAXY', 'SYSTEM'].includes(STATE.view);
+                document.getElementById('next-object').textContent = STATE.view === 'SYSTEM' ? 'Next planet →' : 'Next star →';
+                if (STATE.view !== 'SURFACE') {
+                    document.getElementById('ui').style.display = 'block';
+                    document.getElementById('instructions').style.display = 'none';
+                    document.getElementById('breadcrumbs').style.display = 'flex';
+                    controls.maxPolarAngle = Math.PI;
+                    controls.target.set(0, 0, 0);
+                }
+            }
             const hash = locationHash();
             if (location.hash !== hash) history.replaceState(null, '', hash);
             document.getElementById('share-link').href = location.href;
@@ -1399,16 +1443,23 @@
             await settled();
             if (match[1] === 'surface') landOnSurface(planet);
         }
+        function travel(seed, hash) {
+            const url = new URL(location.href);
+            url.searchParams.set('seed', String(seed));
+            url.hash = hash;
+            if (seed === STATE.seed) {
+                // Hash-only navigation does not run the startup flight.
+                history.replaceState(null, '', url.href);
+                location.reload();
+            } else location.assign(url.href);
+        }
         document.getElementById('seed-input').value = String(STATE.seed);
         document.getElementById('back-btn').addEventListener('click', goBack);
         document.getElementById('seed-form').addEventListener('submit', event => {
             event.preventDefault();
             const value = document.getElementById('seed-input').value.trim();
             if (!validSeed(value)) { document.getElementById('status').textContent = 'Enter a whole-number seed from 0 to 4294967295.'; return; }
-            const url = new URL(location.href);
-            url.searchParams.set('seed', String(Number(value)));
-            url.hash = '#galaxy';
-            location.assign(url.href);
+            travel(Number(value), '#galaxy');
         });
         document.getElementById('export-btn').addEventListener('click', () => {
             const data = JSON.stringify({ version: 1, seed: STATE.seed, location: locationHash() }, null, 2);
@@ -1428,10 +1479,7 @@
                 if (!data || data.version !== 1 || !Number.isInteger(data.seed) || !validSeed(data.seed) || typeof data.location !== 'string' || !parseLocation(data.location)) {
                     throw new Error('Invalid travel data. Import a version 1 universe export.');
                 }
-                const url = new URL(location.href);
-                url.searchParams.set('seed', String(data.seed));
-                url.hash = data.location;
-                location.assign(url.href);
+                travel(data.seed, data.location);
             } catch (error) {
                 document.getElementById('status').textContent = 'Import failed: ' + error.message;
             }
