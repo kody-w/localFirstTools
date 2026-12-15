@@ -514,6 +514,7 @@
                 <button onclick="returnToMenu()">Leave flight</button>
                 <div id="lap-files" hidden>
                     <button id="export-lap">Export best ghost</button>
+                    <button id="export-twin" hidden>Export all 3 ghosts</button>
                     <button id="apex-lap">Try best in Apex ↗</button>
                     <button id="import-lap">Load rival JSON</button>
                     <input hidden type="file" id="lap-file" accept=".json,application/json">
@@ -814,13 +815,15 @@
             {name:'Crosswind',code:'ac1-12-c8gccg8cc8c5ibch6bc5'}
         ];
         const twinTimes=document.getElementById('twin-times');
+        const exportTwin=document.getElementById('export-twin');
+        let twinRivals=null;
         function selectLayout(code){
             courseCode=code.toLowerCase();
             guestCircuit=route=apexCircuit(courseCode);
             chartRadius=Math.max(42,...route.flat().map(Math.abs));
             recordLap=twinStages.find(stage=>stage.code===courseCode)?.lap??null;
             best=recordLap?.time??Infinity;
-            rival=null;
+            rival=twinRivals?.find(item=>item.course===courseCode)??null;
         }
         function showTwinResult(){
             const index=twinStages.findIndex(stage=>stage.code===courseCode);
@@ -830,6 +833,11 @@
             const total=done.reduce((sum,stage)=>sum+stage.lap.time,0);
             document.getElementById('pause-title').textContent=`Twin Circuit · ${twinStages[index].name}`;
             document.getElementById('sky-progress').textContent+=`\nSession bests · ${done.length}/3 · ${total.toFixed(2)}s combined`;
+            exportTwin.hidden=done.length!==twinStages.length;
+            if(twinRivals){
+                const reference=twinRivals.reduce((sum,item,i)=>sum+(twinStages[i].lap?item.time:0),0);
+                document.getElementById('sky-progress').textContent+=`\n${paceDelta(total-reference)} vs series on completed stages`;
+            }
             twinTimes.hidden=false;
             twinTimes.replaceChildren(...twinStages.map((stage,i)=>{
                 const button=document.createElement('button');
@@ -1620,17 +1628,23 @@
         let lapRead=0;
         const ghostFile=document.getElementById('ghost-file');
         document.getElementById('open-ghost').onclick=()=>ghostFile.click();
-        async function readGhost(file){
-            if(file.size>256*1024)return null;
+        function completeGhost(data){
+            const flight=data?.format==='cloud-run-v1';
+            const layout=data?.format==='sky-layout-v1'&&typeof data.course==='string'?apexCircuit(data.course):null;
+            if(!flight&&!layout&&data?.format!=='sky-circuit-v1')return false;
+            return validLap(data,layout?layout.length-1:5)&&data.points.length>=2&&data.points.at(-1)[0]===data.time&&
+                (!layout||data.points.every(([,x,z,y])=>y>=3&&y<=7))&&(!flight||validFlightPoints(data.points));
+        }
+        async function readGhost(file,allowSeries=false){
+            if(file.size>(allowSeries?768:256)*1024)return null;
             try{
                 const data=JSON.parse(await file.text());
-                const flight=data?.format==='cloud-run-v1';
-                const layout=data?.format==='sky-layout-v1'&&typeof data.course==='string'?apexCircuit(data.course):null;
-                if(!flight&&!layout&&data?.format!=='sky-circuit-v1')return null;
-                if(!validLap(data,layout?layout.length-1:5)||data.points.length<2||data.points.at(-1)[0]!==data.time||
-                    (layout&&!data.points.every(([,x,z,y])=>y>=3&&y<=7))||
-                    (flight&&!validFlightPoints(data.points)))return null;
-                return data;
+                if(allowSeries&&data?.format==='sky-twin-v1'){
+                    return Array.isArray(data.stages)&&data.stages.length===twinStages.length&&
+                        data.stages.every((item,i)=>item?.format==='sky-layout-v1'&&item.course===twinStages[i].code&&completeGhost(item))
+                        ?data:null;
+                }
+                return file.size<=256*1024&&completeGhost(data)?data:null;
             }catch{return null}
         }
         ghostFile.onchange=async()=>{
@@ -1638,18 +1652,24 @@
             ghostFile.value='';
             if(!file)return;
             const read=++lapRead;
-            const data=await readGhost(file);
+            const saved=await readGhost(file,true);
             if(read!==lapRead||gameState!=='menu'||!hangar.hidden)return;
-            if(!data){
-                document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB.';
+            if(!saved){
+                document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB or Twin Circuit series under 768 KB.';
                 return;
             }
+            twinRivals=saved.format==='sky-twin-v1'?saved.stages:null;
+            const data=twinRivals?twinRivals[0]:saved;
             if(data.format==='sky-layout-v1')selectLayout(data.course);
             rival=data;
             startGame(data.format==='cloud-run-v1'?'flight':'trial',true);
             pauseSky();
             document.getElementById('pause-title').textContent=guestCircuit?'Apex Circuit':islandFlight?'Cloud Run':'Sky Circuit';
             document.getElementById('sky-progress').textContent=`Rival · ${data.time.toFixed(2)}s · ${data.splits.length+1} legs`;
+            if(twinRivals){
+                document.getElementById('pause-title').textContent='Twin Circuit · Switchback';
+                document.getElementById('sky-progress').textContent+=`\n3 stages · ${twinRivals.reduce((sum,item)=>sum+item.time,0).toFixed(2)}s to beat`;
+            }
             document.getElementById('resume-sky').textContent='Start race';
         };
         function updateLapActions(){
@@ -1674,14 +1694,23 @@
             url.hash='sky-lap='+payload;
             window.open(url.href,'_blank','noopener,noreferrer');
         };
-        document.getElementById('export-lap').onclick=()=>{
-            if(islandFlight?!flightGhost:!recordLap?.points.length)return;
-            const data=bestGhostJSON();
+        function downloadGhost(name,data){
             const link=document.createElement('a');
-            link.download=(islandFlight?'cloud-run-'+bestFlight.at(-1).toFixed(2):(guestCircuit?'sky-layout-':'sky-circuit-')+best.toFixed(2))+'s.json';
+            link.download=name;
             link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
             link.click();
             setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+        }
+        exportTwin.onclick=()=>{
+            if(!twinStages.every(stage=>stage.lap))return;
+            const stages=twinStages.map(({code,lap})=>({format:'sky-layout-v1',course:code,...lap}));
+            downloadGhost('sky-twin-circuit.json',JSON.stringify({format:'sky-twin-v1',stages}));
+            lapNote.textContent='Open Race ghost JSON in the Sky Realms menu to challenge all three runs.';
+        };
+        document.getElementById('export-lap').onclick=()=>{
+            if(islandFlight?!flightGhost:!recordLap?.points.length)return;
+            const name=(islandFlight?'cloud-run-'+bestFlight.at(-1).toFixed(2):(guestCircuit?'sky-layout-':'sky-circuit-')+best.toFixed(2))+'s.json';
+            downloadGhost(name,bestGhostJSON());
         };
         document.getElementById('import-lap').onclick=()=>lapFile.click();
         lapFile.onchange=async()=>{
@@ -1705,10 +1734,11 @@
         };
         raceRival.onclick=()=>{
             if(!pendingRival)return;
+            twinRivals=null;
             rival=pendingRival;
             restartLap();
         };
-        document.getElementById('clear-rival').onclick=()=>{rival=null;restartLap()};
+        document.getElementById('clear-rival').onclick=()=>{twinRivals=rival=null;restartLap()};
         const lapSectors=document.getElementById('lap-sectors');
         function showLapReport(times,previous){
             pauseSky();
