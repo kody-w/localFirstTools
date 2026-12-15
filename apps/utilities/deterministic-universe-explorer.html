@@ -784,6 +784,47 @@
             }
         }
 
+        function surfaceMaterialMap(planet,size,liquid=false){
+            const side=512,bytes=new Uint8Array(side*side*4);
+            const rng=new RNG(planet.seed+(liquid?701:307));
+            const ice=planet.type==='Ice',lava=planet.type==='Lava',ocean=planet.type==='Oceanic';
+            // Periodic value noise keeps fine relief continuous across tile edges.
+            const lattice=Float32Array.from({length:256*256},()=>rng.range(-1,1));
+            function noise(u,v,n){
+                const x=Math.floor(u*n),y=Math.floor(v*n);
+                let a=u*n-x,b=v*n-y;
+                a=a*a*(3-2*a);b=b*b*(3-2*b);
+                const row=(y&(n-1))*256,next=((y+1)&(n-1))*256;
+                const l=x&(n-1),r=(x+1)&(n-1);
+                return (lattice[row+l]*(1-a)+lattice[row+r]*a)*(1-b)+
+                    (lattice[next+l]*(1-a)+lattice[next+r]*a)*b;
+            }
+            for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+                const u=x/side,v=y/side,i=(y*side+x)*4;
+                const base=noise(u,v,8),ridge=noise(u,v,32),grain=noise(u,v,128);
+                const fracture=Math.abs(base+.22*ridge+.045*grain);
+                const vein=Math.exp(-fracture*(ice?34:18));
+                const ripple=Math.sin(2*Math.PI*(v*32+u*7)+base*5+ridge);
+                const light=liquid? .72+.17*ripple+.11*ridge+.12*grain:
+                    .81+.13*base+.09*ridge+.08*grain+rng.range(-.055,.055);
+                const cut=vein*(liquid&&ocean?-.18:ice?.54:.22);
+                const tone=THREE.MathUtils.clamp(light-cut,0,1);
+                bytes[i]=255*tone;
+                bytes[i+1]=255*Math.min(1,tone+(ice?.19:0)*vein);
+                bytes[i+2]=255*Math.min(1,tone+(ice?.38:0)*vein);
+                bytes[i+3]=255;
+            }
+            const map=new THREE.DataTexture(bytes,side,side);
+            map.wrapS=map.wrapT=THREE.RepeatWrapping;
+            map.repeat.setScalar(size/(liquid?32:20));
+            map.generateMipmaps=true;
+            map.minFilter=THREE.LinearMipmapLinearFilter;
+            map.magFilter=THREE.LinearFilter;
+            map.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+            map.needsUpdate=true;
+            return {map,bumpMap:map,bumpScale:liquid?.32:ice?.12:lava?.24:.18};
+        }
+
         function generateSurfaceTerrain(planet) {
             clearGeneratedScene(surfaceGroup);
             
@@ -880,6 +921,7 @@
             geo.computeVertexNormals();
             
             const mat = new THREE.MeshStandardMaterial({ 
+                ...surfaceMaterialMap(planet,size),
                 vertexColors: true,
                 roughness: 0.9,
                 flatShading: true
@@ -893,6 +935,7 @@
                 const waterGeo = new THREE.PlaneGeometry(size, size);
                 waterGeo.rotateX(-Math.PI / 2);
                 const waterMat = new THREE.MeshStandardMaterial({
+                    ...surfaceMaterialMap(planet,size,true),
                     color: planet.type === 'Oceanic' ? 0x0066ff : 0xff3300,
                     transparent: true,
                     opacity: 0.8,
