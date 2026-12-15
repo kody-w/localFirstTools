@@ -407,6 +407,9 @@
             <strong id="livery" aria-live="polite"></strong>
             <button aria-label="Next suit" onclick="changeSuit(1)">›</button>
             <p>← / → change · Enter / A wear · Esc / B cancel</p>
+            <button id="import-pilot">Model Lab JSON</button>
+            <input hidden type="file" id="pilot-file" accept=".json,application/json">
+            <p id="pilot-note" role="status"></p>
             <button onclick="closeHangar(false)">Cancel</button>
             <button id="wear" onclick="closeHangar(true)">Wear suit</button>
         </div>
@@ -829,6 +832,33 @@
             ['Eclipse',0xffcf41,0x394460]
         ];
         const suitKey = 'sky-realms:suit';
+        const labIndex = liveries.length;
+        const pilotFile = document.getElementById('pilot-file');
+        const pilotNote = document.getElementById('pilot-note');
+        let savedPilot = null, draftPilot = null;
+        function readPilot(data) {
+            const model = data?.format === 'leviathan:model-lab:v1' ? data.model : data;
+            const parts = model?.parts;
+            if (!Array.isArray(parts) || parts.length !== 31 || parts[1]?.children?.length !== 1) throw Error();
+            const visor = parts[1].children[0];
+            for (const part of [...parts,visor]) {
+                const g = part.geometry, p = part.position, c = part.material.color;
+                if (g.type !== 'box' || ![g.width,g.height,g.depth].every(n=>Number.isFinite(n)&&n>0&&n<=1) ||
+                    ![p.x,p.y,p.z].every(n=>Number.isFinite(n)&&Math.abs(n)<=1.5) ||
+                    !(Number.isInteger(c)&&c>=0&&c<=0xffffff || typeof c==='string'&&/^#[a-f0-9]{6}$/i.test(c))) throw Error();
+            }
+            if (parts[13].position.y !== -1.17 || parts[23].position.y !== -1.17) throw Error();
+            return model;
+        }
+        function setLabPilot(model) {
+            draftPilot = model;
+            liveries.length = labIndex;
+            if (model) liveries.push(['Lab explorer']);
+        }
+        try {
+            savedPilot = readPilot(JSON.parse(localStorage.getItem(suitKey+':model')));
+            setLabPilot(savedPilot);
+        } catch {}
         let worn = 0, selection = 0, mannequin;
         try { worn = Math.max(0,liveries.findIndex(([name])=>name===localStorage.getItem(suitKey))); } catch {}
         const studio = new THREE.Scene();
@@ -845,10 +875,30 @@
                 studio.remove(mannequin);
                 mannequin.children.forEach(mesh=>mesh.dispose());
             }
-            mannequin = flightSuit(accent,shell);
+            mannequin = flightSuit(accent,shell,selection===labIndex ? draftPilot : null);
             studio.add(mannequin);
         }
+        document.getElementById('import-pilot').onclick = () => pilotFile.click();
+        pilotFile.onchange = async () => {
+            const [file] = pilotFile.files;
+            pilotFile.value = '';
+            if (!file) return;
+            try {
+                if (file.size > 1048576) throw Error();
+                const model = readPilot(JSON.parse(await file.text()));
+                if (hangar.hidden) return;
+                setLabPilot(model);
+                selection = labIndex;
+                changeSuit(0);
+                pilotNote.textContent = '32 parts fitted. Wear suit to keep it.';
+                document.getElementById('wear').focus();
+            } catch {
+                pilotNote.textContent = 'Choose a 32-part explorer JSON from Orbital Model Lab.';
+            }
+        };
         function showCustomization() {
+            setLabPilot(savedPilot);
+            pilotNote.textContent = '';
             selection = worn;
             changeSuit(0);
             document.getElementById('mainMenu').style.display = 'none';
@@ -858,11 +908,18 @@
         function closeHangar(apply) {
             if (apply) {
                 worn = selection;
-                mannequin.children.forEach((part,i)=>{
-                    player.children[i].instanceColor.copyArray(part.instanceColor.array);
-                    player.children[i].instanceColor.needsUpdate = true;
-                });
-                try { localStorage.setItem(suitKey,liveries[worn][0]); } catch {}
+                for (const part of [...player.children]) {
+                    if (!part.isInstancedMesh) continue;
+                    player.remove(part);
+                    part.dispose();
+                }
+                player.add(...mannequin.children);
+                player.limbs = mannequin.limbs;
+                if (worn === labIndex) savedPilot = draftPilot;
+                try {
+                    if (worn === labIndex) localStorage.setItem(suitKey+':model',JSON.stringify(savedPilot));
+                    localStorage.setItem(suitKey,liveries[worn][0]);
+                } catch { document.getElementById('controlHint').textContent='Suit equipped for this session only.'; }
             }
             hangar.hidden = true;
             document.getElementById('mainMenu').style.display = 'block';
@@ -879,7 +936,7 @@
             }
         });
 
-        function flightSuit(accent, shell = 0xe6e7da) {
+        function flightSuit(accent, shell = 0xe6e7da, model = null) {
             const pilot = new THREE.Group();
             const ink = 0x142238, light = 0x72faff;
             const transform = new THREE.Object3D();
@@ -896,6 +953,31 @@
                 mesh.position.set(x, y, 0);
                 pilot.add(mesh);
                 return mesh;
+            }
+            pilot.stride = 0;
+            if (model) {
+                // The lab faces +Z. Turn its boxes around and rebase limbs on their joints.
+                const scale = 2/2.48;
+                const parts = model.parts;
+                function group(indices,x,y) {
+                    const boxes = [];
+                    function box(part,parent={x:0,y:0,z:0}) {
+                        const g=part.geometry, p=part.position;
+                        boxes.push([part.material.color,g.width*scale,g.height*scale,g.depth*scale,
+                            (-p.x-parent.x-x)*scale,(p.y+parent.y-y)*scale,-(p.z+parent.z)*scale]);
+                    }
+                    for (const i of indices) {
+                        box(parts[i]);
+                        if (i===1) box(parts[i].children[0],parts[i].position);
+                    }
+                    return panels(boxes,x*scale,y*scale);
+                }
+                group([0,1,4,5,6,7,8,9,10,18,19,20,28,29,30],0,0);
+                pilot.limbs = [11,21].map((i,j)=>({
+                    arm:group([2+j,i+4,i+5,i+6],j ? -.5 : .5,.3),
+                    leg:group([i,i+1,i+2,i+3],j ? -.175 : .175,-.54)
+                }));
+                return pilot;
             }
             panels([
                 [ink,.47,.65,.33,0,.13,0], [accent,.56,.35,.4,0,.29,0],
@@ -915,7 +997,6 @@
                     [accent,.22,.21,.27,0,-.52,0], [ink,.24,.17,.38,0,-.735,-.055]
                 ], side * .14, -.18)
             }));
-            pilot.stride = 0;
             return pilot;
         }
 
@@ -927,7 +1008,7 @@
         }
 
         function createPlayer() {
-            player = flightSuit(liveries[worn][1],liveries[worn][2]);
+            player = flightSuit(liveries[worn][1],liveries[worn][2],worn===labIndex ? savedPilot : null);
             player.position.set(0, 5, 0);
             player.castShadow = true;
             player.velocity = new THREE.Vector3(0, 0, 0);
