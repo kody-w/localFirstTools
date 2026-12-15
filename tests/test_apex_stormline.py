@@ -16,6 +16,7 @@ const document = {getElementById:()=>({})};
 const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
+  section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
   assert(validDeck([{type:'wall',x:8,z:4}]));
@@ -36,6 +37,22 @@ require('node:vm').runInThisContext(
   assert(validRoute(readLab('stormline_practice_route')));
   assert.equal(readLab('apex_ghost_run')[0].t,40);
   assert(!data.has('stormline_route'));
+  state.wave=4; state.score=1200; state.appliedUpgrades=[{name:'Speed Boost'}];
+  setup.items.push({type:'pillar',x:4,z:0});
+  assert(saveCheckpoint());
+  setup.items.length=0;
+  assert.equal(checkpoint().deck.items[0].x,4);
+  assert.deepEqual(checkpoint().upgrades,['Speed Boost']);
+  data.set(saveSlot(),JSON.stringify({wave:2,deck:{map:true,vote:false,items:[{x:99,z:0,type:'wall'}]}}));
+  assert.equal(checkpoint(),null);
+  data.set(saveSlot(),'{"wave":3}');
+  assert.equal(checkpoint().wave,3);
+  setup={map:false,vote:false,items:[]};
+  data.set(saveSlot(),'{"wave":7,"deck":{"map":true,"items":[]}}');
+  assert.equal(checkpoint().deck,undefined);
+  localStorage.setItem=()=>{throw Error('quota')};
+  assert.equal(saveCheckpoint(),false);
+  assert.equal(checkpoint().wave,7);
 `);
 """], input=PAGE.read_text(), text=True, check=True)
 
