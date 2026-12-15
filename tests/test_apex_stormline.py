@@ -24,6 +24,7 @@ require('node:vm').runInThisContext(
   const plotted=plotCourse([[0,-6],[0,-6],[9,6]],6);
   assert(validRoute(plotted));
   assert.deepEqual(plotted.map(({t})=>t),[0,1,3,4,6.5,7.5]);
+  assert.deepEqual(plotted.map(({cue})=>cue),['READY','FORWARD','WAIT','BACK R','HOLD','FINISH']);
   assert.deepEqual(plotted[0].p,[0,1.8,6]);
   assert.deepEqual(plotted.at(-1).p,[9,1.8,6]);
   const points=[[0,-8],[4,-8],[4,-8],[48,0],[-48,0]];
