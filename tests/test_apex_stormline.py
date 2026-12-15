@@ -27,7 +27,11 @@ require('node:vm').runInThisContext(
   assert(!validRoute([replay[0],replay[0]]));
   setup={map:true,ghost:true,vote:true,items:[]};
   assert.notEqual(saveSlot(),'apex_save');
-  echo={position:{fromArray(p){this.x=p[0];this.y=p[1]}}};
+  echo={position:{fromArray(p){this.x=p[0];this.y=p[1]}},pose(a,b,dt){
+    assert.equal(a.t,40);
+    assert.equal(b.t,42);
+    assert(dt>0);
+  }};
   updateLab(1);
   assert.equal(echo.position.x,2);
   for(let i=0;i<300;i++)updateLab(.05);
