@@ -1071,6 +1071,8 @@
         #lab #lab-offset { width:7em; height:32px; font:inherit }
         #course-info { display:block; min-height:3em; font-variant-numeric:tabular-nums }
         #course-tools button:disabled { opacity:.55; cursor:default }
+        #course-shelf button { display:block; width:100%; margin:5px 0; text-align:left }
+        #course-pin[aria-pressed=true] { border-color:#62fff4; color:#62fff4 }
         #lab #course-code { display:block; width:100%; height:40px; padding:6px; font:15px monospace }
         #lab-gap { color:#ffbc76 }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
@@ -1303,6 +1305,10 @@
                     </select>
                 </label>
                 <button type="button" id="lab-sketch" aria-pressed="false">Draw a course</button>
+                <details id="course-shelf" hidden>
+                    <summary>My courses</summary>
+                    <div id="course-list"></div>
+                </details>
                 <details id="course-share">
                     <summary>Open or share a course code</summary>
                     <input id="course-code" maxlength="1024" aria-label="Course code or link" placeholder="AC1-…" spellcheck="false" autocomplete="off">
@@ -1350,7 +1356,9 @@
                     <div id="lab-guest" hidden>
                         <button type="button" id="lab-chase">Chase file ghost</button>
                         <button type="button" id="lab-race">Time trial · No waves</button>
-                        Stay within 3 m from arena spawn. Restart to beat your session best. No saves.
+                        <button type="button" id="course-pin" hidden></button>
+                        <span id="course-record" role="status"></span>
+                        Stay within 3 m from arena spawn. Only pinned courses keep a personal best.
                     </div>
                 </div>
                 <button type="button" id="lab-open-route">Preview Apex or Sky Circuit JSON</button>
@@ -7798,7 +7806,7 @@
         }
         const dayUTC=()=>new Date().toISOString().slice(0,10);
         let dailyDay=dayUTC(),dailyRoute=dailyCircuit(dailyDay);
-        let drawnCourse=null;
+        let drawnCourse=null,drawnCode='';
         const guided=route=>route===neonEight||route===dailyRoute||!!route&&route===drawnCourse;
         const trialName=()=>fullTrial?'PRACTICE':guestRoute===dailyRoute?'DAILY CIRCUIT':guestRoute===neonEight?'NEON EIGHT':guestRoute===drawnCourse?'CUSTOM COURSE':'FILE TRIAL';
         let chaseTime=0, chaseBest=null, chasePrevious;
@@ -7833,6 +7841,13 @@
                 points.push(pair);
             }
             return plotCourse(points,speed).at(-1).t<=180?{speed,points}:null;
+        }
+        const shelfKey='stormline_courses_v1';
+        function pinnedCourses(){
+            const entries=readLab(shelfKey);
+            if(!Array.isArray(entries))return [];
+            return entries.slice(0,24).filter(item=>typeof item?.code==='string'&&item.code.length<=135&&
+                parseCourse(item.code)&&(item.best===null||Number.isInteger(item.best)&&item.best>=0&&item.best<=100));
         }
         let sprintTrace=[];
         // Intersect the relative motion segment with the 3 m scoring sphere.
@@ -8008,6 +8023,9 @@
             setSegment(null);
             previewRoute=validRoute(frames)?frames:[];
             previewName=name;
+            coursePin.hidden=previewRoute!==drawnCourse;
+            courseRecord.textContent='';
+            if(!coursePin.hidden)refreshShelf();
             if(name!=='File'){
                 savedRoute=previewRoute;
                 savedName=name;
@@ -8120,10 +8138,50 @@
         const courseInput=document.getElementById('course-code');
         const courseCopy=document.getElementById('course-copy');
         const courseNote=document.getElementById('course-note');
+        const coursePin=document.getElementById('course-pin');
+        const courseRecord=document.getElementById('course-record');
         const hostedCourse=['http:','https:'].includes(location.protocol);
         courseCopy.textContent=hostedCourse?'Copy drawn course link':'Copy drawn course code';
         const turns=[];
         const plannedRoute=()=>plotCourse(turns,Number(coursePace.value));
+        function refreshShelf(){
+            const entries=pinnedCourses();
+            const shelf=document.getElementById('course-shelf');
+            shelf.hidden=!entries.length;
+            shelf.querySelector('summary').textContent=`My courses · ${entries.length}/24`;
+            const list=document.getElementById('course-list');
+            list.replaceChildren();
+            for(const {code,best} of entries){
+                const {points,speed}=parseCourse(code);
+                const duration=plotCourse(points,speed).at(-1).t;
+                const button=document.createElement('button');
+                button.type='button';
+                button.textContent=`${duration.toFixed(2)}s · ${speed} m/s · ${code.slice(-6)} · ${best===null?'Unraced':`Best ${best}%`}`;
+                button.title=code;
+                button.onclick=()=>{shelf.open=false;openCourse(code)};
+                list.append(button);
+            }
+            const pinned=entries.find(item=>item.code===drawnCode);
+            coursePin.textContent=pinned?'Unpin course':'Pin course';
+            coursePin.setAttribute('aria-pressed',String(!!pinned));
+            courseRecord.textContent=pinned?.best!=null?`Best ${pinned.best}%`:'';
+        }
+        coursePin.onclick=()=>{
+            if(previewRoute!==drawnCourse||!drawnCode)return;
+            const entries=pinnedCourses();
+            const existing=entries.findIndex(item=>item.code===drawnCode);
+            if(existing>=0){
+                if(entries[existing].best!==null&&!confirm('Remove this course and its personal best from My courses?'))return;
+                entries.splice(existing,1);
+            }else{
+                if(entries.length>=24){courseRecord.textContent='Shelf full. Unpin a course first.';return}
+                entries.unshift({code:drawnCode,best:null});
+            }
+            try{
+                localStorage.setItem(shelfKey,JSON.stringify(entries));
+                refreshShelf();
+            }catch{courseRecord.textContent='Storage unavailable. Copy the code to keep this course.'}
+        };
         courseCopy.onclick=async()=>{
             const code=courseCode(turns,coursePace.value);
             const text=hostedCourse?location.origin+location.pathname+'#course='+code:code;
@@ -8173,6 +8231,7 @@
             const frames=plannedRoute();
             if(!turns.length||frames.at(-1).t>180)return;
             drawnCourse=frames;
+            drawnCode=courseCode(turns,coursePace.value);
             showRoute(frames,'File');
             sketchMode(false);
             drawDeck('Course preview · Export to keep it or choose Time trial.');
@@ -8240,6 +8299,7 @@
             draft=setup.items.slice();
             deckX=deckZ=0;
             layout.value='single';
+            refreshShelf();
             refreshRoute();
             sketchMode(false);
             undoDeck.length=redoDeck.length=0;
@@ -8352,6 +8412,7 @@
             guestRoute=route;
             sprintLegs=guided(route)?route:trial?fileLegs(route.at(-1).t):null;
             chaseBest=null;
+            if(route===drawnCourse)chaseBest=pinnedCourses().find(item=>item.code===drawnCode)?.best??null;
             if(route===dailyRoute){
                 const saved=readLab('stormline_daily');
                 if(saved?.day===dailyDay && Number.isInteger(saved.best) && saved.best>=0 && saved.best<=100)chaseBest=saved.best;
@@ -9309,6 +9370,15 @@
             });
             practiceLeg.hidden=!fullTrial&&!practiceRouteFrames;
             document.getElementById('sprint-grade').textContent=`${trialName()} · ${percent}%`;
+            if(guestRoute===drawnCourse){
+                const entries=pinnedCourses(),pinned=entries.find(item=>item.code===drawnCode);
+                if(pinned){
+                    chaseBest=Math.max(chaseBest,pinned.best??0);
+                    pinned.best=chaseBest;
+                    try{localStorage.setItem(shelfKey,JSON.stringify(entries))}
+                    catch{tip+=' Best saved for this session only.'}
+                }
+            }
             if(guestRoute===dailyRoute){
                 tip=`${dailyDay} UTC · ${tip}`;
                 try {
