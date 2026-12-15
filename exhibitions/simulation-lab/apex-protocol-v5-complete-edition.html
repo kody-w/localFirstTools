@@ -1068,6 +1068,8 @@
         #lab label { display:block; padding:6px 0 }
         #lab input { accent-color:#76faf3; width:17px; height:17px }
         #lab #lab-time { width:100%; cursor:ew-resize; margin:5px 0 }
+        #lab #lab-offset { width:7em; height:32px; font:inherit }
+        #lab-gap { color:#ffbc76 }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
         #lab [value="apply"] { background:#78f6df; color:#041325; font-weight:bold }
         #lab-status { display:block; font-size:13px; margin:6px 0; color:#ffcb8c }
@@ -1290,6 +1292,13 @@
                     </select>
                     <button type="button" id="lab-rewind">Rewind</button>
                     <div id="lab-motion"></div>
+                    <div id="lab-comparison" hidden>
+                        <label><input type="checkbox" id="lab-compare" checked> Compare with saved run</label>
+                        <div id="lab-alignment">
+                            <label>Saved start (s) <input id="lab-offset" type="number" min="0" step="0.01" value="0"></label>
+                            <div id="lab-gap"></div>
+                        </div>
+                    </div>
                     <button type="button" id="lab-in">Set start</button>
                     <button type="button" id="lab-out" disabled>Loop to here</button>
                     <button type="button" id="lab-reset-loop" disabled>Clear loop</button>
@@ -7786,16 +7795,33 @@
         };
         const voteToggle=document.getElementById('lab-vote');
         let previewRoute=[], previewName='';
+        let savedRoute=[], savedName='';
+        const compareRoute=document.getElementById('lab-compare');
+        const offset=document.getElementById('lab-offset');
+        compareRoute.onchange=()=>{
+            document.getElementById('lab-alignment').hidden=!compareRoute.checked;
+            drawDeck(null);
+        };
+        offset.oninput=()=>drawDeck(null);
         function refreshRoute(){
             const practiceRoute=mapToggle.checked || voteToggle.checked;
             const saved=readLab(practiceRoute?'stormline_practice_route':'stormline_route');
             const frames=saved ?? readLab('apex_ghost_run');
             showRoute(frames,!saved?'V2':practiceRoute?'Practice':'Standard');
         }
-        function showRoute(frames,name){
+        function showRoute(frames,name,start=0){
             setSegment(null);
             previewRoute=validRoute(frames)?frames:[];
             previewName=name;
+            if(name!=='File'){
+                savedRoute=previewRoute;
+                savedName=name;
+            }
+            document.getElementById('lab-comparison').hidden=name!=='File'||!savedRoute.length;
+            if(name==='File'){
+                offset.max=savedRoute.length?savedRoute.at(-1).t-savedRoute[0].t:'';
+                offset.value=Number.isFinite(start)&&start>=0?start:0;
+            }
             document.getElementById('lab-local-route').hidden=name!=='File';
             document.getElementById('lab-route').hidden=!previewRoute.length;
             if(previewRoute.length){
@@ -7807,6 +7833,13 @@
                 scrub.max=previewRoute.at(-1).t-previewRoute[0].t;
                 scrub.value=0;
             }
+        }
+        function sampleRoute(frames,t){
+            const i=frames.findIndex(frame=>frame.t>=t);
+            const b=frames[i] || frames.at(-1);
+            if(i<=0 || b.t===t)return b.p;
+            const a=frames[i-1];
+            return a.p.map((v,j)=>v+(b.p[j]-v)*(t-a.t)/(b.t-a.t));
         }
         function drawRoute(c){
             const frames=previewRoute;
@@ -7823,6 +7856,24 @@
             const a=frames[i], b=frames[Math.min(i+1,end)];
             const mix=a===b?0:Math.min(1,(t-a.t)/(b.t-a.t));
             const [x,y,z]=a.p.map((v,j)=>v+(b.p[j]-v)*mix);
+            if(previewName==='File' && savedRoute.length && compareRoute.checked){
+                const gap=document.getElementById('lab-gap');
+                const seconds=offset.valueAsNumber+Number(scrub.value);
+                if(!Number.isFinite(seconds)||offset.valueAsNumber<0||seconds>Number(offset.max)){
+                    gap.textContent=`Outside ${savedName} run (0–${Number(offset.max).toFixed(2)}s)`;
+                }else{
+                    const [sx,sy,sz]=sampleRoute(savedRoute,savedRoute[0].t+seconds);
+                    c.save();
+                    c.strokeStyle='#ffbc76';c.lineWidth=2;c.setLineDash([6,4]);
+                    c.beginPath();
+                    for(const {p} of savedRoute)c.lineTo(200+4*p[0],200+4*p[2]);
+                    c.stroke();c.setLineDash([]);
+                    c.beginPath();c.moveTo(200+4*x,200+4*z);c.lineTo(200+4*sx,200+4*sz);c.stroke();
+                    c.beginPath();c.arc(200+4*sx,200+4*sz,10,0,2*Math.PI);c.stroke();
+                    c.restore();
+                    gap.textContent=`Orange: ${savedName} ${seconds.toFixed(2)}s · ${Math.hypot(x-sx,y-sy,z-sz).toFixed(1)}m apart`;
+                }
+            }
             c.beginPath();
             for(let j=0;j<=i;j++)c.lineTo(200+4*frames[j].p[0],200+4*frames[j].p[2]);
             c.lineTo(200+4*x,200+4*z);
@@ -7970,17 +8021,11 @@
             const first=previewRoute[0].t;
             const start=loopEnd===null?first:first+loopStart;
             const end=loopEnd===null?previewRoute.at(-1).t:first+loopEnd;
-            function sample(t){
-                const i=previewRoute.findIndex(frame=>frame.t>=t);
-                const b=previewRoute[i] || previewRoute.at(-1);
-                if(i<=0 || b.t===t)return b.p;
-                const a=previewRoute[i-1];
-                return a.p.map((v,j)=>v+(b.p[j]-v)*(t-a.t)/(b.t-a.t));
-            }
-            const frames=[{t:0,p:sample(start)}];
+            const frames=[{t:0,p:sampleRoute(previewRoute,start)}];
             for(const {t,p} of previewRoute)if(t>start && t<end)frames.push({t:t-start,p});
-            frames.push({t:end-start,p:sample(end)});
-            downloadLab('stormline-route.json',{format:'stormline-route-v1',frames});
+            frames.push({t:end-start,p:sampleRoute(previewRoute,end)});
+            const startSeconds=(previewName==='File'?Number(offset.value):0)+(loopEnd===null?0:loopStart);
+            downloadLab('stormline-route.json',{format:'stormline-route-v1',startSeconds,frames});
         };
         const routeFile=document.getElementById('lab-route-file');
         document.getElementById('lab-open-route').onclick=()=>routeFile.click();
@@ -7999,7 +8044,7 @@
             if(!validRoute(frames) || !Number.isFinite(frames.at(-1).t-frames[0].t)){
                 return drawDeck('Invalid route or larger than 512 KB. Preview unchanged.');
             }
-            showRoute(frames,'File');
+            showRoute(frames,'File',data.startSeconds);
             drawDeck('Preview only. Saved runs and deck unchanged.');
         };
         document.getElementById('lab-legacy').onclick=()=>{
