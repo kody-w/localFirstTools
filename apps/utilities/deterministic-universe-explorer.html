@@ -69,6 +69,19 @@
         #share-link { display: block; color: #71ffff; padding: 10px 0 2px; }
         #status { font-size: 11px; line-height: 1.5; color: #ffd59b; margin: 6px 0 0; }
         #status:empty { display: none; }
+        #walk-pad,#ground-view { display:none }
+        @media (pointer:coarse) {
+            #instructions { bottom:64px!important; box-sizing:border-box; padding:0 14px 0 145px; text-align:right!important }
+            #instructions .keyboard-help { display:none }
+            #ground-coords { display:block; font-size:14px; margin-bottom:4px }
+            #instructions button { pointer-events:auto; background:#001724df; min-height:42px }
+            #ground-view { display:block; width:auto; margin-left:auto }
+            #walk-pad {
+                display:block; position:absolute; bottom:0; left:14px; width:116px; height:116px;
+                border-radius:50%; touch-action:none; user-select:none; -webkit-user-select:none
+            }
+            #walk-pad span { position:absolute; inset:32%; border:2px solid #99ffff; border-radius:50%; background:#99ffff24; pointer-events:none }
+        }
 
         #breadcrumbs {
             position: absolute; top: 20px; right: 20px;
@@ -155,7 +168,9 @@
     <div id="instructions" style="display:none; position:absolute; bottom:20px; width:100%; text-align:center; color:#fff; text-shadow:0 0 5px #000; pointer-events:none;">
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
-        <div>WASD or left stick to move · Mouse or right stick to look<br>V or Y for view · ESC for menu · B for orbit</div>
+        <button id="ground-view">First person</button>
+        <button id="walk-pad" aria-label="Drag to walk">Walk<span></span></button>
+        <div class="keyboard-help">WASD or left stick to move · Mouse or right stick to look<br>V or Y for view · ESC for menu · B for orbit</div>
     </div>
     
     <div id="loading">Generating...</div>
@@ -265,6 +280,37 @@
         };
 
         const keys = {};
+        const walkPad = document.getElementById('walk-pad');
+        const groundView = document.getElementById('ground-view');
+        const walk = new THREE.Vector2();
+        let walkPointer = null, switchView = false;
+        function stopWalk() {
+            walkPointer = null;
+            walk.set(0,0);
+            walkPad.firstElementChild.style.transform = '';
+        }
+        function steerWalk(e) {
+            if (e.pointerId!==walkPointer) return;
+            const r = walkPad.getBoundingClientRect();
+            walk.set(e.clientX-r.left-r.width/2,r.top+r.height/2-e.clientY);
+            if (walk.length()<6) walk.set(0,0);
+            walk.divideScalar(Math.max(walk.length(),36));
+            walkPad.firstElementChild.style.transform = `translate(${36*walk.x}px,${-36*walk.y}px)`;
+        }
+        walkPad.onpointerdown = e=>{
+            if (walkPointer!==null) return;
+            walkPointer = e.pointerId;
+            walkPad.setPointerCapture(walkPointer);
+            steerWalk(e);
+        };
+        walkPad.onpointermove = steerWalk;
+        walkPad.onpointerup = walkPad.onpointercancel = walkPad.onlostpointercapture = e=>{
+            if (e.pointerId===walkPointer) stopWalk();
+        };
+        window.addEventListener('blur',stopWalk);
+        window.addEventListener('resize',stopWalk);
+        document.addEventListener('visibilitychange',stopWalk);
+        groundView.onclick = ()=>{ switchView = true; };
         document.addEventListener('keydown', (e) => {
             if (e.target.matches('input') || e.ctrlKey || e.metaKey || e.altKey) return;
             keys[e.key.toLowerCase()] = true;
@@ -1076,6 +1122,9 @@
                 
                 // Setup camera for 3rd person
                 STATE.cameraMode = 'THIRD_PERSON';
+                stopWalk();
+                switchView = false;
+                groundView.textContent = 'First person';
                 const startH = STATE.surfaceHeightFn ? STATE.surfaceHeightFn(x,z) : 0;
                 STATE.player.position.y = Math.max(startH, STATE.waterLevel ?? -1000) + 1;
                 camera.position.set(x, STATE.player.position.y + 6, z-10);
@@ -1273,9 +1322,11 @@
             
             if(STATE.view === 'SURFACE' && STATE.player) {
                 // Toggle View
-                if (keys['v'] && !keys.vPressed) {
+                if (switchView || (keys['v'] && !keys.vPressed)) {
+                    switchView = false;
                     keys.vPressed = true;
                     STATE.cameraMode = STATE.cameraMode === 'THIRD_PERSON' ? 'FIRST_PERSON' : 'THIRD_PERSON';
+                    groundView.textContent = STATE.cameraMode==='FIRST_PERSON' ? 'Third person' : 'First person';
                     
                     if (STATE.cameraMode === 'FIRST_PERSON') {
                         STATE.player.visible = false;
@@ -1293,8 +1344,8 @@
 
                 // Movement
                 const speed = 100.0;
-                let inputX = 0;
-                let inputZ = 0;
+                let inputX = walk.x;
+                let inputZ = walk.y;
                 
                 if (keys['w']) inputZ += 1;
                 if (keys['s']) inputZ -= 1;
@@ -1312,7 +1363,7 @@
                 const moveDir = new THREE.Vector3();
                 moveDir.addScaledVector(camDir, inputZ);
                 moveDir.addScaledVector(camRight, inputX);
-                moveDir.normalize();
+                moveDir.clampLength(0,1);
                 
                 // Apply momentum
                 const momentum = STATE.playerMomentum.update(moveDir.x, moveDir.z, speed, dt);
@@ -1402,6 +1453,7 @@
                 document.getElementById('browse').hidden = !['GALAXY', 'SYSTEM'].includes(STATE.view);
                 document.getElementById('next-object').textContent = STATE.view === 'SYSTEM' ? 'Next planet →' : 'Next star →';
                 if (STATE.view !== 'SURFACE') {
+                    stopWalk();
                     document.getElementById('ui').style.display = 'block';
                     document.getElementById('instructions').style.display = 'none';
                     document.getElementById('breadcrumbs').style.display = 'flex';
