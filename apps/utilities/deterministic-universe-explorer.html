@@ -1235,14 +1235,9 @@
             return pilot;
         }
 
-        function surveyRelay(){
-            const root=new THREE.Group();
-            root.name='Landing relay';
-            const steel=0x394957, shell=0xfff1d4, gold=0xff9418;
-            const frame=new THREE.InstancedMesh(new THREE.BoxGeometry(),
-                new THREE.MeshStandardMaterial({metalness:.28,roughness:.48}),64);
+        function beamBuilder(frame){
             const pose=new THREE.Object3D(), up=new THREE.Vector3(0,1,0);
-            function beam(a,b,width,color){
+            return (a,b,width,color)=>{
                 const axis=b.clone().sub(a);
                 pose.position.lerpVectors(a,b,.5);
                 pose.scale.set(width,axis.length(),width);
@@ -1250,7 +1245,15 @@
                 pose.updateMatrix();
                 frame.setMatrixAt(frame.count,pose.matrix);
                 frame.setColorAt(frame.count++,new THREE.Color(color));
-            }
+            };
+        }
+        function surveyRelay(){
+            const root=new THREE.Group();
+            root.name='Landing relay';
+            const steel=0x394957, shell=0xfff1d4, gold=0xff9418;
+            const frame=new THREE.InstancedMesh(new THREE.BoxGeometry(),
+                new THREE.MeshStandardMaterial({metalness:.28,roughness:.48}),64);
+            const beam=beamBuilder(frame);
             const dish=new THREE.Group();
             dish.position.y=7.8;
             const bowl=new THREE.Mesh(new THREE.SphereGeometry(1.85,32,10,0,2*Math.PI,.69*Math.PI,.31*Math.PI),
@@ -1306,8 +1309,63 @@
             new THREE.MeshBasicMaterial({color:0xff8eef,transparent:true,opacity:.78,depthWrite:false}));
         surveyMarker.add(signal);
         let surveySites=[], siteIndex=0;
+        const stations=new THREE.Group();
+        stations.name='Survey stations';
+        const tripods=new THREE.InstancedMesh(new THREE.BoxGeometry(),
+            new THREE.MeshStandardMaterial({metalness:.32,roughness:.42}),72);
+        const stationLights=new THREE.InstancedMesh(new THREE.CylinderGeometry(.31,.31,.36,12),
+            new THREE.MeshBasicMaterial(),3);
+        stations.add(tripods,stationLights);
+        const stationBeam=beamBuilder(tripods);
+        function deployStations(){
+            const steel=0x273e56,shell=0xe9e4cf,orange=0xff8535;
+            tripods.count=0;
+            for(const [i,site] of surveySites.slice(0,3).entries()){
+                const x=THREE.MathUtils.clamp(site.x,-9997,9997);
+                const z=THREE.MathUtils.clamp(site.z,-9997,9997);
+                const feet=[0,1,2].map(j=>{
+                    const a=(j+i/3)*2*Math.PI/3,px=x+1.2*Math.cos(a),pz=z+1.2*Math.sin(a);
+                    return new THREE.Vector3(px,Math.max(STATE.surfaceHeightFn(px,pz),STATE.waterLevel),pz);
+                });
+                const base=Math.max(...feet.map(p=>p.y),STATE.surfaceHeightFn(x,z));
+                const mast=y=>new THREE.Vector3(x,base+y,z);
+                for(const foot of feet){
+                    stationBeam(foot,foot.clone().setY(foot.y+.12),.44,steel);
+                    const knee=foot.clone().lerp(mast(1.85),.52);
+                    stationBeam(foot,knee,.1,shell);
+                    stationBeam(knee,mast(1.85),.16,orange);
+                    stationBeam(knee,mast(.78),.07,steel);
+                }
+                stationBeam(mast(.48),mast(3.5),.19,steel);
+                stationBeam(mast(1.55),mast(2.21),.75,shell);
+                stationBeam(mast(1.91),mast(2.07),.78,orange);
+                stationBeam(mast(2.21),mast(2.35),.64,steel);
+                for(const side of [-1,1]){
+                    const tip=new THREE.Vector3(x+side*1.48,base+2.41,z);
+                    stationBeam(mast(2.61),tip,.13,steel);
+                    for(const dz of [-.18,0,.18]){
+                        const start=mast(2.68);start.x+=side*.45;start.z+=dz;
+                        const end=tip.clone();end.y+=.14;end.z+=dz;
+                        stationBeam(start,end,.16,0x487da0);
+                    }
+                }
+                stationLights.setMatrixAt(i,new THREE.Matrix4().makeTranslation(x,base+3.55,z));
+            }
+            for(const mesh of [tripods,stationLights]){
+                mesh.instanceMatrix.needsUpdate=true;
+                mesh.computeBoundingSphere();
+            }
+            tripods.instanceColor.needsUpdate=true;
+            updateStations();
+            stations.visible=true;
+        }
+        function updateStations(){
+            for(let i=0;i<3;i++)stationLights.setColorAt(i,new THREE.Color(i<siteIndex?0x77faff:i===siteIndex?0xff8eef:0x52627d));
+            stationLights.instanceColor.needsUpdate=true;
+        }
         const surveyCard=document.getElementById('survey-card');
         function resetSurvey(){
+            stations.visible=false;
             surveyCard.hidden=true;
             surveySites=[];
             siteIndex=0;
@@ -1336,6 +1394,7 @@
             const {x,z}=landing,east=x>9899?-100:100,north=z>9899?-100:100;
             surveySites=[{x,z:z+north},{x:x+east,z:z+north},{x:x+east,z},{x,z}];
             siteIndex=completed;
+            deployStations();
             for(const site of surveySites.slice(0,completed))site.height=STATE.surfaceHeightFn(site.x,site.z);
             surveyToggle.textContent='End survey';
             if(siteIndex===surveySites.length)finishSurvey();
@@ -1345,7 +1404,9 @@
             const site=surveySites[siteIndex];
             if(Math.hypot(site.x-x,site.z-z)>14)return;
             site.height=STATE.surfaceHeightFn(site.x,site.z);
-            if(++siteIndex<surveySites.length)return placeSurveyMarker();
+            siteIndex++;
+            updateStations();
+            if(siteIndex<surveySites.length)return placeSurveyMarker();
             finishSurvey();
         }
         function finishSurvey(){
@@ -1451,7 +1512,12 @@
             c.rotate(yaw);
             const target=surveyMarker.visible?surveySites[siteIndex]:null;
             const range=target?Math.hypot(target.x-x,target.z-z):0;
-            const scale=132/Math.max(40,distance,range);
+            const scale=132/Math.max(40,distance,range,...surveySites.map(site=>Math.hypot(site.x-x,site.z-z)));
+            for(let i=0;i<Math.min(3,surveySites.length);i++){
+                const site=surveySites[i];
+                c.fillStyle=i<siteIndex?'#77faff':i===siteIndex?'#ff8eef':'#8499b6';
+                c.fillRect((x-site.x)*scale-6,(z-site.z)*scale-6,12,12);
+            }
             c.beginPath();
             for(const p of trail)c.lineTo((x-p.x)*scale,(z-p.z)*scale);
             c.lineTo(0,0);
@@ -1486,6 +1552,7 @@
                 if(survey)startSurvey(survey.completed);
                 else resetSurvey();
                 surfaceGroup.add(surveyMarker);
+                surfaceGroup.add(stations);
                 
                 // Setup 3rd Person Player
                 if (!STATE.player) STATE.player = surveySuit();
