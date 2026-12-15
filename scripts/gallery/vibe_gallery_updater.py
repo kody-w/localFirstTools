@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 from datetime import datetime
@@ -508,6 +509,39 @@ def update_vibe_gallery_config(base_path):
 
     return config_path
 
+def fingerprint(content):
+    # Ignore the packed AI orientation envelope, catalog snapshot and metadata.
+    clean = re.sub(
+        rb'<!--rapp-html/1 in-place: begin-->.*?<!--rapp-html/1 in-place: end-->'
+        rb'|[ \t]*<(?:link rel="icon"|meta name="keywords") [^>]*>\r?\n'
+        rb'|const EMBEDDED_MANIFEST = .*?;\n', b'', content, flags=re.S)
+    return sha256(clean.strip()).digest()
+
+
+def alternate_paths(base_path, app):
+    if not app.get("versions") or app["title"].startswith("Moved"):
+        return []
+    seen = set()
+    paths = []
+    for item in [app, *app["versions"]]:
+        path = Path(item["path"])
+        if path.is_absolute() or ".." in path.parts or path.suffix.lower() not in (".html", ".htm"):
+            continue
+        file = Path(base_path) / path
+        if not file.is_file() or file.is_symlink():
+            continue
+        content = file.read_bytes()
+        if re.search(rb'http-equiv=["\']?refresh', content[:3000], re.I):
+            continue
+        digest = fingerprint(content)
+        if item is not app and digest not in seen:
+            paths.append(path.as_posix())
+        # Independent PRs upgrade these builds; retain their pre-upgrade mirrors.
+        if item is not app or item["path"] not in REVIEWED_PRIMARIES:
+            seen.add(digest)
+    return paths
+
+
 def update_embedded_manifest(base_path):
     """Update the EMBEDDED_MANIFEST in index.html for file:// protocol support"""
     config_path = Path(base_path) / "vibe_gallery_config.json"
@@ -521,7 +555,7 @@ def update_embedded_manifest(base_path):
     with open(config_path, 'r', encoding='utf-8') as f:
         config = json.load(f)
 
-    # Build compact manifest: [[path, title, icon, createdOn], ...]
+    # Append alternate paths only on cards with distinct local editions.
     compact = []
     seen = set()
 
@@ -543,7 +577,11 @@ def update_embedded_manifest(base_path):
                 icon = app.get("icon", icons[icon_idx % len(icons)])
                 createdOn = app.get("createdOn", "")
                 icon_idx += 1
-                compact.append([path, title, icon, createdOn])
+                row = [path, title, icon, createdOn]
+                alternatives = alternate_paths(base_path, app)
+                if alternatives:
+                    row.append(alternatives)
+                compact.append(row)
 
     # Generate the JavaScript array
     manifest_js = json.dumps(compact, ensure_ascii=False, separators=(',', ':'))

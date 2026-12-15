@@ -173,6 +173,16 @@ def test_reviewed_editions_do_not_collapse_unrelated_games():
         assert game["versions"] == [entry("extension/" + game["path"])]
 
 
+def test_edition_choices_exclude_mirrors_and_redirects(mock_fs):
+    main = (mock_fs / "root_app.html").read_bytes()
+    (mock_fs / "mirror.html").write_bytes(main + b"\n")
+    (mock_fs / "moved.html").write_text('<meta http-equiv="refresh" content="0;url=root_app.html">')
+    app = dict(title="Root App", path="root_app.html", versions=[
+        {"path": path} for path in ["mirror.html", "moved.html", "apps/game_app.html", "missing.html"]
+    ])
+    assert vibe_gallery_updater.alternate_paths(mock_fs, app) == ["apps/game_app.html"]
+
+
 def test_apex_and_imports_survive_rebuild(mock_fs):
     primary = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
     (mock_fs / primary).parent.mkdir(parents=True)

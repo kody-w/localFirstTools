@@ -2,10 +2,8 @@
 
 from collections import Counter
 from datetime import date
-from hashlib import sha256
 import json
 from pathlib import Path
-import re
 from subprocess import check_output
 from urllib.parse import quote
 
@@ -49,13 +47,7 @@ def files(repo):
     return [Path(p) for p in git(repo, "ls-files", "*.html").decode().splitlines()]
 
 
-def fingerprint(content):
-    # Ignore the packed AI orientation envelope, catalog snapshot and metadata.
-    clean = re.sub(
-        rb'<!--rapp-html/1 in-place: begin-->.*?<!--rapp-html/1 in-place: end-->'
-        rb'|[ \t]*<(?:link rel="icon"|meta name="keywords") [^>]*>\r?\n'
-        rb'|const EMBEDDED_MANIFEST = .*?;\n', b'', content, flags=re.S)
-    return sha256(clean.strip()).digest()
+fingerprint = gallery.fingerprint
 
 
 def sync():
