@@ -6,6 +6,23 @@ A curated collection of **100+ self-contained HTML applications**. Every tool is
 
 https://kody-w.github.io/localFirstTools/index.html
 
+This is the unified gallery for **localFirstTools**, **localtoolsdev** and
+**localFirstTools-main**. Search for *Offline Studio*, *Unit Converter Suite —
+Workbench*, *Nexus Share*, *Apex Protocol V5* or *localtoolsdev edition*.
+`[Online]` indicates a hosted app or required network service; `[Source only]`
+opens a historical or non-running build on GitHub rather than launching it.
+Some standalone HTML tools still load CDN libraries.
+
+The merged catalog and embedded `file://` fallback are checked in. Normal
+`python3 vibe_gallery_updater.py` runs keep editions separate. To repeat the
+reviewed bulk import, place both sibling checkouts next to this repo with the
+palette and converter upgrades checked out and the Nexus Share branch fetched.
+Review the dependency lists in `scripts/gallery/sync_collections.py` before
+running `python3 scripts/gallery/sync_collections.py` from this directory.
+It compares all canonical HTML paths, copies distinct standalone editions to
+`collections/` and records each original path in `collectionSource`. The source
+repositories are read only; existing edition files are never overwritten.
+
 
 [![License](https://img.shields.io/badge/License-MIT-8338ec?style=for-the-badge)](LICENSE)
 

@@ -1,11 +1,43 @@
 #!/usr/bin/env python3
 
 import json
+from hashlib import sha256
 import os
 from pathlib import Path
 from datetime import datetime
 import re
 from html.parser import HTMLParser
+
+REVIEWED_PRIMARIES = {
+    "apps/creative/genetic-art-breeder.html",
+    "apps/creative/magnetic-field-painter.html",
+    "exhibitions/simulation-lab/quantum-garden.html",
+    "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html",
+    "exhibitions/simulation-lab/sky-realms-game.html",
+    "monster-truck-game.html",
+}
+
+
+def prefer_reviewed_editions(apps):
+    """Promote merged builds without losing the original or matching by basename."""
+    for app in apps:
+        if app["path"] in REVIEWED_PRIMARIES:
+            continue
+        for version in app.get("versions", []):
+            if version["path"] in REVIEWED_PRIMARIES:
+                for key in ("filename", "path", "title"):
+                    version[key], app[key] = app[key], version[key]
+                break
+
+
+def add_collections(categories, editions):
+    # Curated editions have distinct identities even when their HTML titles match.
+    for key, category in categories.items():
+        apps = [a for a in category["apps"] if "collectionSource" not in a]
+        prefer_reviewed_editions(apps)
+        apps.extend(a for a in editions if a["category"] == key)
+        category["apps"] = apps
+
 
 # Global date registry - maps filename to createdOn date
 _date_registry = {}
@@ -308,7 +340,7 @@ def scan_directories_for_apps(base_path):
     # Skip known non-app directories
     skip_dirs = {
         '.git', 'node_modules', '__pycache__', '.vscode', '.idea',
-        'docs', 'scripts', 'data', '.DS_Store'
+        'docs', 'scripts', 'data', '.DS_Store', 'collections'
     }
 
     for item in root_path.iterdir():
@@ -415,6 +447,8 @@ def update_vibe_gallery_config(base_path):
     }
 
     # Scan for apps
+    editions = [a for c in config["vibeGallery"]["categories"].values()
+                for a in c["apps"] if "collectionSource" in a]
     apps_by_category = scan_directories_for_apps(base_path)
 
     # Update config with discovered apps
@@ -450,7 +484,7 @@ def update_vibe_gallery_config(base_path):
         for canonical_title, variants in grouped_apps.items():
             # Sort variants by filename length (original is usually shortest)
             # or try to find the one without "copy"
-            variants.sort(key=lambda x: len(x["filename"]))
+            variants.sort(key=lambda x: (x["path"] not in REVIEWED_PRIMARIES, len(x["filename"])))
 
             primary = variants[0]
             if len(variants) > 1:
@@ -461,6 +495,8 @@ def update_vibe_gallery_config(base_path):
             new_apps_list.append(primary)
 
         category["apps"] = sorted(new_apps_list, key=lambda x: (not x.get("featured", False), x["title"]))
+
+    add_collections(config["vibeGallery"]["categories"], editions)
 
     # Write updated config to root directory
     with open(config_path, 'w') as f:
@@ -476,6 +512,39 @@ def update_vibe_gallery_config(base_path):
 
     return config_path
 
+def fingerprint(content):
+    # Ignore the packed AI orientation envelope, catalog snapshot and metadata.
+    clean = re.sub(
+        rb'<!--rapp-html/1 in-place: begin-->.*?<!--rapp-html/1 in-place: end-->'
+        rb'|[ \t]*<(?:link rel="icon"|meta name="keywords") [^>]*>\r?\n'
+        rb'|const EMBEDDED_MANIFEST = .*?;\n', b'', content, flags=re.S)
+    return sha256(clean.strip()).digest()
+
+
+def alternate_paths(base_path, app):
+    if not app.get("versions") or app["title"].startswith("Moved"):
+        return []
+    seen = set()
+    paths = []
+    for item in [app, *app["versions"]]:
+        path = Path(item["path"])
+        if path.is_absolute() or ".." in path.parts or path.suffix.lower() not in (".html", ".htm"):
+            continue
+        file = Path(base_path) / path
+        if not file.is_file() or file.is_symlink():
+            continue
+        content = file.read_bytes()
+        if re.search(rb'http-equiv=["\']?refresh', content[:3000], re.I):
+            continue
+        digest = fingerprint(content)
+        if item is not app and digest not in seen:
+            paths.append(path.as_posix())
+        # Independent PRs upgrade these builds; retain their pre-upgrade mirrors.
+        if item is not app or item["path"] not in REVIEWED_PRIMARIES:
+            seen.add(digest)
+    return paths
+
+
 def update_embedded_manifest(base_path):
     """Update the EMBEDDED_MANIFEST in index.html for file:// protocol support"""
     config_path = Path(base_path) / "vibe_gallery_config.json"
@@ -489,7 +558,7 @@ def update_embedded_manifest(base_path):
     with open(config_path, 'r', encoding='utf-8') as f:
         config = json.load(f)
 
-    # Build compact manifest: [[path, title, icon, createdOn], ...]
+    # Append alternate paths only on cards with distinct local editions.
     compact = []
     seen = set()
 
@@ -511,7 +580,11 @@ def update_embedded_manifest(base_path):
                 icon = app.get("icon", icons[icon_idx % len(icons)])
                 createdOn = app.get("createdOn", "")
                 icon_idx += 1
-                compact.append([path, title, icon, createdOn])
+                row = [path, title, icon, createdOn]
+                alternatives = alternate_paths(base_path, app)
+                if alternatives:
+                    row.append(alternatives)
+                compact.append(row)
 
     # Generate the JavaScript array
     manifest_js = json.dumps(compact, ensure_ascii=False, separators=(',', ':'))
@@ -524,14 +597,16 @@ def update_embedded_manifest(base_path):
     pattern = r'const EMBEDDED_MANIFEST\s*=\s*\[.*?\]\s*;'
     replacement = f'const EMBEDDED_MANIFEST = {manifest_js};'
 
-    new_content = re.sub(pattern, replacement, content, flags=re.DOTALL)
+    new_content, matches = re.subn(pattern, lambda _: replacement, content, flags=re.DOTALL)
+    if not matches:
+        raise ValueError("EMBEDDED_MANIFEST pattern not found in index.html")
 
     if new_content != content:
         with open(index_path, 'w', encoding='utf-8') as f:
             f.write(new_content)
         print(f"✅ Updated EMBEDDED_MANIFEST with {len(compact)} apps")
     else:
-        print("⚠️ EMBEDDED_MANIFEST pattern not found in index.html")
+        print("✅ EMBEDDED_MANIFEST already current")
 
 if __name__ == "__main__":
     # Get the base directory (where this script is located or current directory)
