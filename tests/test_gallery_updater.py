@@ -156,3 +156,53 @@ def test_version_grouping(mock_fs):
                 assert app["versions"][0]["filename"] == "test_tool copy.html"
                 
     assert found
+
+
+def test_reviewed_editions_do_not_collapse_unrelated_games():
+    def entry(path):
+        return dict(path=path, filename=Path(path).name, title=path)
+
+    games = [entry("sky-realms-game.html")]
+    for path in sorted(vibe_gallery_updater.REVIEWED_PRIMARIES):
+        games.append(dict(entry("extension/" + path), versions=[entry(path)]))
+    for _ in range(2):
+        vibe_gallery_updater.prefer_reviewed_editions(games)
+    assert games[0] == entry("sky-realms-game.html")
+    for game in games[1:]:
+        assert game["path"] in vibe_gallery_updater.REVIEWED_PRIMARIES
+        assert game["versions"] == [entry("extension/" + game["path"])]
+
+
+def test_edition_choices_exclude_mirrors_and_redirects(mock_fs):
+    main = (mock_fs / "root_app.html").read_bytes()
+    (mock_fs / "mirror.html").write_bytes(main + b"\n")
+    (mock_fs / "moved.html").write_text('<meta http-equiv="refresh" content="0;url=root_app.html">')
+    app = dict(title="Root App", path="root_app.html", versions=[
+        {"path": path} for path in ["mirror.html", "moved.html", "apps/game_app.html", "missing.html"]
+    ])
+    assert vibe_gallery_updater.alternate_paths(mock_fs, app) == ["apps/game_app.html"]
+
+
+def test_apex_and_imports_survive_rebuild(mock_fs):
+    primary = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
+    (mock_fs / primary).parent.mkdir(parents=True)
+    for path in (primary, "apex-v3f.html"):
+        (mock_fs / path).write_text("<title>APEX PROTOCOL - Arena Combat</title>")
+    edition = {
+        "title": "APEX PROTOCOL - Arena Combat",
+        "category": "creative_tools",
+        "collectionSource": "sibling/old.html",
+        "path": "https://example.org/old.html",
+        "filename": "old.html",
+    }
+    config = mock_fs / "vibe_gallery_config.json"
+    config.write_text(json.dumps({"vibeGallery": {"categories": {
+        "creative_tools": {"apps": [edition]}
+    }}}))
+    for _ in range(2):
+        vibe_gallery_updater.update_vibe_gallery_config(mock_fs)
+    categories = json.loads(config.read_text())["vibeGallery"]["categories"]
+    apps = [a for category in categories.values() for a in category["apps"]]
+    assert apps.count(edition) == 1
+    apex = next(a for a in apps if a["path"] == primary)
+    assert [v["path"] for v in apex["versions"]] == ["apex-v3f.html"]
