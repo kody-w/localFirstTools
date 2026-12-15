@@ -446,6 +446,7 @@
             <button class="menuButton" onclick="startGame('duo')">Duo Mode</button>
             <button class="menuButton" onclick="startGame('squad')">Squad Mode</button>
             <button class="menuButton" id="trial" onclick="startGame('trial')">Sky Circuit · Time trial</button>
+            <button class="menuButton" id="island-flight" onclick="startGame('flight')">Cloud Run · Fly 5 islands</button>
             <button id="customize" class="menuButton" onclick="showCustomization()">Flight suit</button>
             <p id="controlHint" aria-live="polite">WASD move · Space jump · B emotes<br>Or connect a controller and press A</p>
         </div>
@@ -592,7 +593,7 @@
                 previousButtons = [];
                 const hint = pad ? 'A jump · Y emotes · LB/RB slots · LT/RT action' : 'WASD move · Space jump · B emotes';
                 document.getElementById('controlHint').textContent = hint;
-                if (gameState === 'playing') addChatMessage('Controls', hint);
+                if (gameState === 'playing') addChatMessage('Controls', islandFlight?'Steer with WASD or left stick · Space / A boosts':hint);
             }
             if (!pad) return;
             const buttons = pad.buttons.map(b => b.pressed);
@@ -622,7 +623,7 @@
                 }
                 if (pressed[0]) {
                     if (options[index].id === 'customize') showCustomization();
-                    else startGame(['solo','duo','squad','trial'][index], true);
+                    else startGame(['solo','duo','squad','trial','flight'][index], true);
                 }
                 return;
             }
@@ -718,7 +719,10 @@
             setTimeout(() => {
                 document.getElementById('loadingScreen').style.display = 'none';
                 document.getElementById('mainMenu').style.display = 'block';
-                if (location.hash.startsWith('#pilot-v1=')) {
+                if (location.hash==='#cloud-run') {
+                    try { history.replaceState(null,'',location.pathname+location.search); } catch {}
+                    startGame('flight',true);
+                } else if (location.hash.startsWith('#pilot-v1=')) {
                     const payload = location.hash.slice(10);
                     try { history.replaceState(null,'',location.pathname+location.search); } catch {}
                     showCustomization();
@@ -931,8 +935,8 @@
             chart.restore();
         }
 
+        const sites=[[-6,43,-205,44],[142,26,-166,38],[-172,64,-93,49],[175,34,94,52],[-86,47,186,56]];
         function createCloudIslands(){
-            const sites=[[-6,43,-205,44],[142,26,-166,38],[-172,64,-93,49],[175,34,94,52],[-86,47,186,56]];
             const rock=new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true});
             const trees=new THREE.InstancedMesh(new THREE.ConeGeometry(1,1,7),new THREE.MeshLambertMaterial(),sites.length*48);
             trees.name='Cloud pines';
@@ -1476,7 +1480,81 @@
             lapSectors.hidden=false;
             skyBreak.scrollTop=0;
         }
-        let timeTrial=false;
+        let timeTrial=false, islandFlight=false;
+        const flightPath=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
+        let flightIndex=0,flightTime=0,boostLeft=0,boostWait=0;
+        function resetFlight(){
+            flightIndex=flightTime=boostLeft=boostWait=0;
+            player.position.set(0,70,0);
+            player.rotation.set(0,0,0);
+            pitch=0;
+            gate.scale.setScalar(4);
+            gate.material.color.setHex(0xffd66e);
+            gate.visible=true;
+            guide.count=0;
+            player.limbs.forEach(({arm,leg},i)=>{
+                arm.rotation.z=(i?1:-1)*1.35;
+                leg.rotation.x=-.75;
+            });
+        }
+        function updateFlight(dt,pad){
+            const p=player.position;
+            player.rotation.y-=lookPad.x*dt*2.5;
+            pitch=THREE.MathUtils.clamp(pitch-lookPad.z*dt*1.5,-.6,.5);
+            const dx=(pad?.x||0)+movePad.x+Number(!!keys.d)-Number(!!keys.a);
+            const dz=(pad?.z||0)+movePad.z+Number(!!keys.s)-Number(!!keys.w);
+            const input=new THREE.Vector3(dx,0,dz).clampLength(0,1);
+            if(flightTime || input.lengthSq()>.001)flightTime+=dt;
+            if((keys[' ']||pad?.jump||jumpTap)&&!boostWait){boostLeft=.9;boostWait=4}
+            jumpTap=false;
+            const step=42*dt+42*Math.min(dt,boostLeft);
+            boostLeft=Math.max(0,boostLeft-dt);
+            boostWait=Math.max(0,boostWait-dt);
+            const yaw=player.rotation.y;
+            input.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);
+            p.addScaledVector(input,step);
+            p.x=THREE.MathUtils.clamp(p.x,-270,270);
+            p.z=THREE.MathUtils.clamp(p.z,-270,270);
+            p.y=70;
+            for(const [x,y,z,r] of sites){
+                const near=1-THREE.MathUtils.smoothstep(Math.hypot(x-p.x,z-p.z),r*.6,r+35);
+                p.y+=(y+22-70)*near;
+            }
+            player.rotation.z=THREE.MathUtils.lerp(player.rotation.z,-.4*THREE.MathUtils.clamp(dx,-1,1),Math.min(1,6*dt));
+            const behind=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+            camera.position.copy(p).addScaledVector(behind,8);
+            camera.position.y+=4;
+            camera.lookAt(p);
+            camera.rotateX(.22+pitch);
+            const [x,y,z]=flightPath[flightIndex];
+            const distance=Math.hypot(x-p.x,z-p.z);
+            gate.position.set(x,y+22,z);
+            gate.lookAt(camera.position);
+            const angle=yaw-Math.atan2(p.x-x,p.z-z);
+            const arrow=['↑','↗','→','↘','↓','↙','←','↖'][(Math.round(angle*4/Math.PI)+8)%8];
+            split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow} ${Math.round(distance)}m\n`+
+                (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts');
+            chart.clearRect(0,0,360,360);
+            chart.save();
+            chart.translate(180,180);
+            chart.scale(.6,.6);
+            for(const [i,[sx,,sz]] of flightPath.entries()){
+                chart.fillStyle=i===flightIndex?'#ffd66e':i<flightIndex?'#6dfbc5':'#667a93';
+                chart.beginPath();chart.arc(sx,sz,i===flightIndex?16:10,0,2*Math.PI);chart.fill();
+            }
+            chart.translate(p.x,p.z);chart.rotate(-yaw);
+            chart.fillStyle='white';chart.beginPath();chart.moveTo(0,-14);chart.lineTo(10,10);chart.lineTo(-10,10);chart.fill();
+            chart.restore();
+            if(distance>=9)return;
+            flightIndex++;
+            if(flightIndex===flightPath.length){
+                pauseSky();
+                document.getElementById('pause-title').textContent='Cloud Run complete';
+                document.getElementById('sky-progress').textContent=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
+                document.getElementById('resume-sky').hidden=true;
+                document.getElementById('restart-lap').focus();
+            }
+        }
         function resetLap(){
             target=ghostIndex=nextChart=0;
             started=lap=null;
@@ -1491,14 +1569,16 @@
         }
         function restartLap(){
             if(!timeTrial || gameState!=='paused')return;
-            resetLap();
+            if(islandFlight)resetFlight();
+            else resetLap();
+            document.getElementById('resume-sky').hidden=false;
             resumeSky();
         }
         document.getElementById('restart-lap').onclick=restartLap;
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
-            document.getElementById('lap-files').hidden=!timeTrial;
+            document.getElementById('lap-files').hidden=!timeTrial||islandFlight;
             updateLapActions();
             document.getElementById('clear-rival').hidden=!rival;
             lapNote.textContent=rival?`Rival: ${rival.time.toFixed(2)}s`:'';
@@ -1519,6 +1599,7 @@
         }
         function resumeSky() {
             if (gameState !== 'paused' || document.hidden) return;
+            if(islandFlight && flightIndex===flightPath.length)return restartLap();
             lapRead++;
             pendingRival=null;
             lastTime = performance.now();
@@ -1534,15 +1615,24 @@
 
         function startGame(mode, controller = false) {
             if (gameState !== 'menu') return;
-            timeTrial=mode==='trial';
+            islandFlight=mode==='flight';
+            timeTrial=mode==='trial'||islandFlight;
             if(timeTrial){
                 world.visible=false;
                 for(const pilot of players)pilot.visible=false;
                 player.weapon.visible=false;
                 document.getElementById('hud').classList.add('time-trial');
                 document.getElementById('restart-lap').hidden=false;
-                resetLap();
-                addChatMessage('Sky Circuit','Enter the gold ring. No storm or traffic. Pause to restart.');
+                if(islandFlight){
+                    chart.canvas.setAttribute('aria-label','Cloud Run islands, north up');
+                    document.getElementById('jump-pad').textContent='Boost';
+                    document.getElementById('restart-lap').textContent='Restart flight';
+                    resetFlight();
+                    addChatMessage('Cloud Run','Fly through five gold rings and return to Skyport. Altitude is automatic.');
+                }else{
+                    resetLap();
+                    addChatMessage('Sky Circuit','Enter the gold ring. No storm or traffic. Pause to restart.');
+                }
             }
             gameState = 'playing';
             document.getElementById('mainMenu').style.display = 'none';
@@ -1551,7 +1641,7 @@
             document.getElementById('chatContainer').style.display = 'block';
             
             if (!controller && !matchMedia('(pointer:coarse)').matches) lockMouse();
-            else addChatMessage('Controls', document.getElementById('controlHint').textContent);
+            else if(!islandFlight)addChatMessage('Controls', document.getElementById('controlHint').textContent);
         }
 
         function onMouseMove(event) {
@@ -1877,8 +1967,11 @@
                 return;
             }
             if (deltaTime > 0) {
-                updatePlayer(deltaTime, pad);
-                updateCircuit(currentTime-pausedDuration);
+                if(islandFlight)updateFlight(deltaTime,pad);
+                else {
+                    updatePlayer(deltaTime, pad);
+                    updateCircuit(currentTime-pausedDuration);
+                }
                 if(!timeTrial){
                     updateAIPlayers(deltaTime);
                     updateBullets(deltaTime);
