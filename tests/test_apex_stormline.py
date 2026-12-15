@@ -19,6 +19,15 @@ require('node:vm').runInThisContext(
   section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  assert.equal(timeInside([-6,0,0],[6,0,0],2),1);
+  assert.equal(timeInside([0,3,0],[0,3,0],1),1);
+  assert.equal(timeInside([0,4,0],[0,4,0],1),0);
+  replay=[{t:40,p:[0,0,0]},{t:41,p:[0,6,0]},{t:42,p:[0,0,0]}];
+  for(const hz of [.5,30,60,144]){
+    chasePrevious=[0,0,0];chaseTime=0;
+    for(let i=0;i<2*hz;i++)scoreChase(i/hz,(i+1)/hz,Math.floor(i/hz),[0,0,0]);
+    assert(Math.abs(chaseTime-1)<1e-9);
+  }
   assert(validDeck([{type:'wall',x:8,z:4}]));
   assert(!validDeck([{type:'wall',x:99,z:4}]));
   assert(!validDeck([{type:'constructor',x:1,z:2}]));

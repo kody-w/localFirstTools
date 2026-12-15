@@ -1307,7 +1307,7 @@
                     <button type="button" id="lab-local-route" hidden>Return to saved route</button>
                     <div id="lab-guest" hidden>
                         <button type="button" id="lab-chase">Chase file ghost</button>
-                        From arena spawn · restart to retry · no saves or scores
+                        Stay within 3 m from arena spawn. Restart to beat your session best. No saves.
                     </div>
                 </div>
                 <button type="button" id="lab-open-route">Preview route file</button>
@@ -7706,6 +7706,39 @@
         let draft=[], landmarks, echo, replay=[], track=[], cursor=0, elapsed=0, recordAt=0;
         let votes=[0,0,0], modifier=-1, nextVote=0;
         let guestRoute=null;
+        let chaseTime=0, chaseBest=null, chasePrevious;
+        // Intersect the relative motion segment with the 3 m scoring sphere.
+        function timeInside(a,b,seconds){
+            const x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2];
+            const length2=x*x+y*y+z*z;
+            const c=a[0]*a[0]+a[1]*a[1]+a[2]*a[2]-9;
+            if(!length2)return c<=0?seconds:0;
+            const dot=a[0]*x+a[1]*y+a[2]*z;
+            const disc=dot*dot-length2*c;
+            if(disc<=0)return 0;
+            const root=Math.sqrt(disc);
+            const enter=Math.max(0,(-dot-root)/length2);
+            const exit=Math.min(1,(-dot+root)/length2);
+            return seconds*Math.max(0,exit-enter);
+        }
+        function scoreChase(start,end,index,player){
+            const origin=replay[0].t;
+            let from=start;
+            while(index+1<replay.length && from<end){
+                const a=replay[index],b=replay[index+1];
+                const until=Math.min(end,b.t-origin);
+                if(until>from){
+                    const relative=t=>{
+                        const u=(t-start)/(end-start),v=(t-(a.t-origin))/(b.t-a.t);
+                        return a.p.map((p,j)=>p+(b.p[j]-p)*v-chasePrevious[j]-(player[j]-chasePrevious[j])*u);
+                    };
+                    chaseTime+=timeInside(relative(from),relative(until),until-from);
+                    from=until;
+                }
+                index++;
+            }
+            chasePrevious=player;
+        }
         const practice=()=>guestRoute!==null || setup.map || setup.vote;
         const saveSlot=()=>practice()?'stormline_practice_save':'apex_save';
         const routeSlot=()=>practice()?'stormline_practice_route':'stormline_route';
@@ -8040,6 +8073,7 @@
         document.getElementById('lab-chase').onclick=()=>{
             if(previewName!=='File'||!previewRoute.length)return;
             guestRoute=previewRoute;
+            chaseBest=null;
             setup={items:draft,map:mapToggle.checked,vote:false,ghost:true};
             stopRoute();
             lab.close();
@@ -8167,6 +8201,8 @@
         }
         function beginLab(){
             elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
+            chaseTime=0;
+            if(guestRoute)chasePrevious=state.player.position.toArray();
             track=[];replay=[];
             document.getElementById('lab-live').textContent='';
             if(setup.ghost){
@@ -8215,6 +8251,7 @@
                     recordAt+=.05;
                 }
                 if(replay.length){
+                    if(guestRoute && cursor+1<replay.length)scoreChase(elapsed-dt,elapsed,cursor,state.player.position.toArray());
                     const t=elapsed+replay[0].t;
                     while(cursor+1<replay.length && replay[cursor+1].t<=t)cursor++;
                     const a=replay[cursor],b=replay[cursor+1];
@@ -8230,7 +8267,12 @@
                 if(guestRoute){
                     const p=state.player.position, g=echo.position;
                     const gap=Math.hypot(p.x-g.x,p.y-g.y-.8,p.z-g.z);
-                    status=echo.visible?`FILE GHOST · ${gap.toFixed(1)}m apart · NO SAVE`:'ROUTE ENDED · RESTART TO RETRY';
+                    const duration=replay.at(-1).t-replay[0].t;
+                    const percent=Math.round(100*(chaseTime/(Math.min(elapsed,duration)||1)));
+                    if(!echo.visible)chaseBest=Math.max(chaseBest??0,percent);
+                    status=echo.visible?`FILE GHOST · ${gap.toFixed(1)}m apart · ${percent}% within 3m`:
+                        `ROUTE ENDED · ${percent}% within 3m · ${chaseTime.toFixed(1)} / ${duration.toFixed(1)}s · RESTART TO RETRY`;
+                    if(chaseBest!==null)status+=` · BEST ${chaseBest}%`;
                 }
             }
             if(setup.vote){
