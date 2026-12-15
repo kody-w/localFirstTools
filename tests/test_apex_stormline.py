@@ -22,6 +22,13 @@ require('node:vm').runInThisContext(
   section('function portableCheckpoint(', 'const checkpointFile=') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const opposing=[{t:20,p:[0,1,0]},{t:22,p:[10,1,0]}];
+  const back=[{t:4,p:[12,1,0]},{t:7,p:[-3,1,0]}];
+  const gaps=routeGaps(opposing,back,.4);
+  assert(gaps.nearest.time===1 && gaps.nearest.gap<1e-9);
+  assert(gaps.furthest.time===0 && Math.abs(gaps.furthest.gap-10)<1e-9);
+  assert.equal(routeGaps(opposing,back,4),null);
+  assert.deepEqual(routeGaps(opposing,[{t:1,p:[0,1,0]},{t:1.25,p:[0,5,0]},{t:3,p:[10,1,0]}],0).furthest.time,.25);
   const UpgradePool=[{name:'Health Boost'}];
   const file={format:'stormline-checkpoint-v1',mode:'standard',wave:3,score:800,upgrades:['Health Boost']};
   assert.deepEqual(portableCheckpoint(file),{wave:3,score:800,upgrades:['Health Boost']});
