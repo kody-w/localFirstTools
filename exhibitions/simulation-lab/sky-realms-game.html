@@ -496,10 +496,12 @@
                             <select id="review-leg" aria-label="Jump to leg"></select>
                         </div>
                         <output id="flight-position" for="flight-scrub"></output>
+                        <button id="practice-flight" hidden>Practice selected leg</button>
                     </details>
                 </div>
                 <button id="resume-sky" autofocus>Resume</button>
                 <button id="restart-lap" hidden>Restart lap</button>
+                <button id="full-flight" hidden>Restart full Cloud Run</button>
                 <button onclick="returnToMenu()">Leave flight</button>
                 <div id="lap-files" hidden>
                     <button id="export-lap">Export best ghost</button>
@@ -1529,6 +1531,7 @@
             const scrub=document.getElementById('flight-scrub');
             const speed=document.getElementById('review-speed');
             const leg=document.getElementById('review-leg');
+            document.getElementById('practice-flight').hidden=!islandFlight;
             leg.replaceChildren(...Array.from(lapSectors.querySelectorAll('tbody th'),heading=>new Option('To '+heading.textContent)));
             const c=document.getElementById('flight-map').getContext('2d');
             const track=islandFlight?flightTrack:lap.points;
@@ -1731,6 +1734,13 @@
             flightTrack.push([time,p.x,p.z,p.y]);
         }
         let flightIndex=0,flightTime=0,boostLeft=0,boostWait=0;
+        let flightStarts=[],drill=null;
+        document.getElementById('practice-flight').onclick=()=>{
+            const index=document.getElementById('review-leg').selectedIndex;
+            drill={index,...flightStarts[index],goal:flightSplits[index]-(flightSplits[index-1]||0)};
+            restartLap();
+        };
+        document.getElementById('full-flight').onclick=()=>{drill=null;restartLap()};
         function resetFlight(){
             if(!wake)wake=createWake();
             wake.clear();
@@ -1742,6 +1752,15 @@
             trackInterval=.05;
             player.position.set(0,70,0);
             player.rotation.set(0,0,0);
+            document.getElementById('full-flight').hidden=!drill;
+            document.getElementById('restart-lap').textContent=drill?'Retry leg':'Restart flight';
+            if(drill){
+                flightIndex=drill.index;
+                player.position.copy(drill.start);
+                player.rotation.y=drill.yaw;
+                boostLeft=drill.left;
+                boostWait=drill.wait;
+            }else flightStarts=[{start:player.position.clone(),yaw:0,left:0,wait:0}];
             pitch=0;
             gate.scale.setScalar(4);
             gate.material.color.setHex(0xffd66e);
@@ -1764,9 +1783,14 @@
             const dx=(pad?.x||0)+movePad.x+Number(!!keys.d)-Number(!!keys.a);
             const dz=(pad?.z||0)+movePad.z+Number(!!keys.s)-Number(!!keys.w);
             const input=new THREE.Vector3(dx,0,dz).clampLength(0,1);
+            if(!flightTime && input.lengthSq()>0 && !drill){
+                flightStarts[0]={start:p.clone(),yaw:player.rotation.y,left:boostLeft,wait:boostWait};
+            }
             if(flightTime || input.lengthSq()>0)flightTime+=dt;
-            if((keys[' ']||pad?.jump||jumpTap)&&!boostWait){boostLeft=.9;boostWait=4}
+            if(drill&&!flightTime)dt=0;
+            if((keys[' ']||pad?.jump||jumpTap)&&!boostWait&&(!drill||flightTime)){boostLeft=.9;boostWait=4}
             jumpTap=false;
+            const initialBoost=boostLeft,initialWait=boostWait;
             const boosted=Math.min(dt,boostLeft);
             const step=42*(dt+boosted);
             boostLeft=Math.max(0,boostLeft-dt);
@@ -1795,10 +1819,11 @@
             split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow}${Math.round(distance)}m\n`+
                 (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Space / A boosts');
             const reference=rival?.splits || bestFlight;
-            if(reference)split.textContent+='\n'+(flightIndex ?
+            if(drill)split.textContent+=`\nPractice · Beat ${drill.goal.toFixed(2)}s`;
+            else if(reference)split.textContent+='\n'+(flightIndex ?
                 `Island ${flightIndex} · ${paceDelta(flightSplits.at(-1)-reference[flightIndex-1])}` :
                 rival?`Pink pilot · Rival ${rival.time.toFixed(2)}s`:`${flightGhost?'Pink pilot · ':''}Best ${bestFlight.at(-1).toFixed(2)}s`);
-            updatePace(flightTime);
+            if(!drill)updatePace(flightTime);
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
@@ -1811,7 +1836,7 @@
             chart.stroke();
             chart.beginPath();
             chart.moveTo(x,z);
-            for(let i=flightIndex+1;i<flightPath.length;i++)chart.lineTo(flightPath[i][0],flightPath[i][2]);
+            if(!drill)for(let i=flightIndex+1;i<flightPath.length;i++)chart.lineTo(flightPath[i][0],flightPath[i][2]);
             chart.strokeStyle='#a9d8ff';
             chart.setLineDash([10,9]);
             chart.stroke();
@@ -1827,13 +1852,26 @@
             chart.restore();
             const entry=gateEntry(9,Infinity);
             if(entry===null){
-                recordFlight(flightTime,p);
+                if(!drill)recordFlight(flightTime,p);
                 return;
             }
             // A boost can expire partway through this frame. Convert distance back to time.
             const travel=entry*(dt+boosted);
             const crossing=flightTime-dt+travel-Math.min(boosted,travel/2);
-            recordFlight(crossing,previousPilot.clone().lerp(p,entry),true);
+            if(drill){
+                flightTime=crossing;
+                flightIndex=flightPath.length;
+                pauseSky();
+                document.getElementById('pause-title').textContent='Practice complete';
+                document.getElementById('sky-progress').textContent=`${drill.index===5?'Skyport':'Island '+(drill.index+1)} · ${crossing.toFixed(2)}s · ${paceDelta(crossing-drill.goal)} vs your flight`;
+                document.getElementById('resume-sky').hidden=true;
+                document.getElementById('restart-lap').focus();
+                return;
+            }
+            const start=previousPilot.clone().lerp(p,entry);
+            const elapsed=crossing-(flightTime-dt);
+            flightStarts.push({start,yaw,left:Math.max(0,initialBoost-elapsed),wait:Math.max(0,initialWait-elapsed)});
+            recordFlight(crossing,start,true);
             flightSplits.push(crossing);
             flightIndex++;
             if(flightIndex===flightPath.length){
@@ -1883,7 +1921,7 @@
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
-            document.getElementById('lap-files').hidden=!timeTrial;
+            document.getElementById('lap-files').hidden=!timeTrial||!!drill;
             updateLapActions();
             document.getElementById('clear-rival').hidden=!rival;
             lapNote.textContent=rival?`Rival: ${rival.time.toFixed(2)}s`:'';
