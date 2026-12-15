@@ -649,6 +649,8 @@
         #driveMetres { width:100%; min-height:36px; accent-color:#6fffe5 }
         #driveReadout { display:block; font-size:13px }
         #driveReview button,#driveSpeed { padding:8px; min-height:40px; background:#1d3541; color:#fff5da; border:1px solid #546275; border-radius:6px }
+        #sectors tbody button { background:none; color:#86f5e1; padding:8px 0; border:none; font:inherit; text-decoration:underline; cursor:pointer }
+        #sectors button[aria-pressed=true] { color:#ffcf93 }
         @media(max-height:540px) {
             #garage,#garage-backup { display:none!important }
             #mainMenu .control-scheme-selector { margin:8px 0 }
@@ -817,6 +819,7 @@
                         <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
                     </select>
                     <output id="driveReadout" for="driveMetres"></output>
+                    <button id="driveFull" type="button" hidden>Return to full race</button>
                 </div>
                 <table>
                     <thead><tr><th>Metres</th><th>Time</th><th id="sectorTarget"></th></tr></thead>
@@ -1345,41 +1348,44 @@
             if(panel.hidden)return;
             const slider=document.getElementById('driveMetres');
             const c=document.getElementById('driveMap').getContext('2d');
-            const x=cm=>20+cm*.0068,y=lane=>120+lane*.085;
+            const full=document.getElementById('driveFull');
+            full.hidden=true;
+            let sector=null,lo=0,hi=100000,run=drive,other=bestDrive;
+            const x=cm=>20+(cm-lo)*680/(hi-lo),y=lane=>120+lane*.085;
             function line(frames,cm,color,width,at){
                 c.beginPath();
                 for(const [distance,lane] of frames)c.lineTo(x(distance),y(lane));
                 c.lineWidth=width;c.strokeStyle=color;c.stroke();
-                const tick=at===undefined?frames.findIndex(frame=>frame[0]>=cm):Math.min(at,frames.length-1);
+                const tick=at===undefined?(cm===hi?frames.length-1:frames.findIndex(frame=>frame[0]>=cm)):Math.min(at,frames.length-1);
                 if(at!==undefined)cm=frames[tick][0];
                 c.fillStyle=color;c.beginPath();c.arc(x(cm),y(frames[tick][1]),width+4,0,Math.PI*2);c.fill();
                 return tick;
             }
-            const last=Math.max(drive.length,bestDrive?.length||0)-1;
+            let last=Math.max(run.length,other?.length||0)-1;
             let cursor=0,previous=0;
             function draw(at){
-                const cm=at===undefined?slider.valueAsNumber*100:drive[Math.min(at,drive.length-1)][0];
+                const cm=at===undefined?slider.valueAsNumber*100:run[Math.min(at,run.length-1)][0];
                 const metres=cm/100;
                 if(at!==undefined)slider.value=Math.round(metres);
                 c.clearRect(0,0,720,240);
                 c.fillStyle='#1d3541';
-                c.fillRect(x(Math.min(9,Math.floor(metres/100))*10000),30,68,180);
+                c.fillRect(sector===null?x(Math.min(9,Math.floor(metres/100))*10000):20,30,sector===null?68:680,180);
                 c.fillStyle='#546275';
-                for(let i=0;i<=10;i++)c.fillRect(x(i*10000),30,2,180);
+                for(let i=0;i<=10;i++)c.fillRect(20+i*68,30,2,180);
                 c.fillRect(20,119,680,2);
                 c.fillStyle='#fff5da';c.font='bold 22px monospace';
                 c.fillText('LEFT',20,23);c.fillText('RIGHT',20,233);
                 c.fillRect(x(cm)-1,20,2,200);
-                const ghost=bestDrive&&line(bestDrive,cm,'#ff98ed',8,at);
-                const tick=line(drive,cm,'#6fffe5',4,at);
+                const ghost=other&&line(other,cm,'#ff98ed',8,at);
+                const tick=line(run,cm,'#6fffe5',4,at);
                 if(at===undefined)cursor=tick;
                 let text=`${metres}m · You (mint) ${(tick/TARGET_FPS).toFixed(2)}s`;
                 if(at!==undefined){
                     text=`${(at/TARGET_FPS).toFixed(2)}s · You (mint) ${metres.toFixed(1)}m`;
                     if(bestDrive){
-                        const gap=cm-bestDrive[ghost][0];
-                        const finishGap=drive.length-bestDrive.length;
-                        text+=` · ${rival?'Rival':'Prior best'} (pink) ${(bestDrive[ghost][0]/100).toFixed(1)}m · `+
+                        const gap=cm-other[ghost][0];
+                        const finishGap=run.length-other.length;
+                        text+=` · ${rival?'Rival':'Prior best'} (pink) ${(other[ghost][0]/100).toFixed(1)}m · `+
                             (at===last&&finishGap?`${(Math.abs(finishGap)/TARGET_FPS).toFixed(2)}s ${finishGap<0?'ahead':'behind'}`:
                             gap?`${(Math.abs(gap)/100).toFixed(2)}m ${gap>0?'ahead':'behind'}`:'Even');
                     }else if(bestSplits)text+=' · Split times only; no comparison line';
@@ -1388,15 +1394,18 @@
                     text+=` · ${rival?'Rival':'Prior best'} (pink) ${(ghost/TARGET_FPS).toFixed(2)}s · `+
                         (diff?`${(Math.abs(diff)/TARGET_FPS).toFixed(2)}s ${diff<0?'ahead':'behind'}`:'Even');
                 }else if(bestSplits)text+=' · Split times only; no comparison line';
+                if(sector!==null)text=`${lo/100}–${hi/100}m loop · ${text}`;
                 document.getElementById('driveReadout').textContent=text;
                 slider.setAttribute('aria-valuetext',text);
             }
             function advance(now){
                 if(gameState!=='gameover'||!document.getElementById('sectors').open||document.hidden)return pauseDrive();
-                cursor=Math.min(last,cursor+Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000);
+                cursor+=Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000;
+                if(sector!==null)cursor%=last+1;
+                else cursor=Math.min(last,cursor);
                 previous=Math.max(previous,now);
                 draw(Math.floor(cursor));
-                if(cursor>=last)return pauseDrive();
+                if(sector===null&&cursor>=last)return pauseDrive();
                 driveFrame=requestAnimationFrame(advance);
             }
             drivePlay.onclick=()=>{
@@ -1412,9 +1421,47 @@
                 draw(0);
                 drivePlay.click();
             };
-            slider.value=index*100+50;
+            function selectSector(i){
+                pauseDrive();
+                sector=i;
+                lo=i===null?0:i*10000;
+                hi=i===null?100000:lo+10000;
+                function clip(frames,times){
+                    if(!frames||i===null)return frames;
+                    // Rounded centimetres can reach the line one tick before the official split.
+                    const first=Math.round((times[i-1]||0)*TARGET_FPS),end=Math.round(times[i]*TARGET_FPS);
+                    const slice=frames.slice(first,end+1);
+                    slice[0]=[lo,slice[0][1]];
+                    slice[slice.length-1]=[hi,slice.at(-1)[1]];
+                    return slice;
+                }
+                run=clip(drive,splits);
+                other=clip(bestDrive,bestSplits);
+                last=Math.max(run.length,other?.length||0)-1;
+                slider.min=lo/100;
+                slider.max=hi/100;
+                full.hidden=i===null;
+                buttons.forEach((button,j)=>button.setAttribute('aria-pressed',String(i===j)));
+                slider.value=(i??index)*100+50;
+                slider.oninput();
+            }
+            const buttons=[...document.querySelectorAll('#sectors tbody th')].map((cell,i)=>{
+                const button=document.createElement('button');
+                button.type='button';
+                button.textContent=cell.textContent;
+                button.setAttribute('aria-label',`Loop ${cell.textContent} metres`);
+                button.onclick=()=>{
+                    selectSector(i);
+                    drivePlay.focus();
+                    panel.scrollIntoView({block:'nearest'});
+                    document.getElementById('driveStart').click();
+                };
+                cell.replaceChildren(button);
+                return button;
+            });
+            full.onclick=()=>selectSector(null);
             slider.oninput=()=>{pauseDrive();draw()};
-            slider.oninput();
+            selectSector(null);
         }
         function showSectors() {
             const panel = document.getElementById('sectors');
