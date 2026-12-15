@@ -153,7 +153,9 @@
     </div>
     
     <div id="instructions" style="display:none; position:absolute; bottom:20px; width:100%; text-align:center; color:#fff; text-shadow:0 0 5px #000; pointer-events:none;">
-        WASD or left stick to move | Mouse or right stick to look | ESC or B to show menu
+        <span id="ground-coords"></span>
+        <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
+        <div>WASD or left stick to move · Mouse or right stick to look<br>V or Y for view · ESC for menu · B for orbit</div>
     </div>
     
     <div id="loading">Generating...</div>
@@ -1046,7 +1048,7 @@
             }, 1000);
         }
 
-        function landOnSurface(planet) {
+        function landOnSurface(planet, x=0, z=0) {
             STATE.transitioning = true;
             document.getElementById('loading').style.opacity = 1;
             
@@ -1067,22 +1069,16 @@
                 const playerGeo = new THREE.CapsuleGeometry(0.5, 1, 4, 8);
                 const playerMat = new THREE.MeshStandardMaterial({ color: 0x00ffff, roughness: 0.3, metalness: 0.8 });
                 STATE.player = new THREE.Mesh(playerGeo, playerMat);
-                STATE.player.position.set(0, 200, 0); // Start high to avoid falling through initially
+                STATE.playerMomentum.vx = STATE.playerMomentum.vz = 0;
+                STATE.player.position.set(x, 200, z);
                 STATE.player.castShadow = true;
                 surfaceGroup.add(STATE.player);
                 
                 // Setup camera for 3rd person
                 STATE.cameraMode = 'THIRD_PERSON';
-                const startH = STATE.surfaceHeightFn ? STATE.surfaceHeightFn(0, 0) : 0;
-                STATE.player.position.y = Math.max(startH, STATE.waterLevel || -1000) + 5;
-                
-                camera.position.set(0, STATE.player.position.y + 20, -40);
-                controls.target.copy(STATE.player.position);
-                controls.maxDistance = 200;
-                controls.minDistance = 5;
-                
-                // Setup Camera
-                camera.position.set(0, 15, -10);
+                const startH = STATE.surfaceHeightFn ? STATE.surfaceHeightFn(x,z) : 0;
+                STATE.player.position.y = Math.max(startH, STATE.waterLevel ?? -1000) + 1;
+                camera.position.set(x, STATE.player.position.y + 6, z-10);
                 camera.lookAt(STATE.player.position);
                 
                 controls.enabled = true;
@@ -1102,7 +1098,7 @@
                 document.getElementById('ui').style.display = 'none';
                 // Touch screens have no ESC key: keep the crumbs as the way back.
                 document.getElementById('breadcrumbs').style.display = matchMedia('(pointer: coarse)').matches ? 'flex' : 'none';
-                document.getElementById('instructions').innerHTML = "WASD or left stick to move<br>Mouse or right stick to look<br>V or Y to toggle view &middot; ESC or B for menu";
+                nextWaypointUpdate = 0;
                 document.getElementById('instructions').style.display = 'block';
                 
                 document.getElementById('loading').style.opacity = 0;
@@ -1302,8 +1298,8 @@
                 
                 if (keys['w']) inputZ += 1;
                 if (keys['s']) inputZ -= 1;
-                if (keys['a']) inputX += 1;
-                if (keys['d']) inputX -= 1;
+                if (keys['a']) inputX -= 1;
+                if (keys['d']) inputX += 1;
                 
                 // Camera-relative movement
                 const camDir = new THREE.Vector3();
@@ -1324,8 +1320,8 @@
                 if (Math.abs(momentum.x) > 0.001 || Math.abs(momentum.z) > 0.001) {
                     const oldPos = STATE.player.position.clone();
                     
-                    STATE.player.position.x += momentum.x;
-                    STATE.player.position.z += momentum.z;
+                    STATE.player.position.x = THREE.MathUtils.clamp(oldPos.x+momentum.x,-9999,9999);
+                    STATE.player.position.z = THREE.MathUtils.clamp(oldPos.z+momentum.z,-9999,9999);
                     
                     // Rotate player to face movement
                     if (momentum.speed > 0.5) {
@@ -1345,7 +1341,7 @@
                 // Terrain collision
                 if(STATE.surfaceHeightFn) {
                     const terrainH = STATE.surfaceHeightFn(STATE.player.position.x, STATE.player.position.z);
-                    const waterH = STATE.waterLevel || -1000;
+                    const waterH = STATE.waterLevel ?? -1000;
                     const floor = Math.max(terrainH, waterH);
                     
                     // Smooth snap to ground
@@ -1393,9 +1389,12 @@
             if (STATE.view === 'GALAXY' || !STATE.currentStar) return '#galaxy';
             const star = 's' + STATE.currentStar.id;
             if (STATE.view === 'SYSTEM') return '#system/' + star;
-            return '#' + STATE.view.toLowerCase() + '/' + star + '/p' + Math.max(0, currentSystemPlanets.indexOf(STATE.currentPlanet));
+            const path = '#' + STATE.view.toLowerCase() + '/' + star + '/p' + Math.max(0, currentSystemPlanets.indexOf(STATE.currentPlanet));
+            if (STATE.view!=='SURFACE' || !STATE.player) return path;
+            const {x,z} = STATE.player.position;
+            return path + '/at/' + Math.round(x) + ',' + Math.round(z);
         }
-        let displayedView;
+        let displayedView, nextWaypointUpdate = 0;
         function syncAddress() {
             if (STATE.transitioning || restoring) return;
             if (displayedView !== STATE.view) {
@@ -1411,8 +1410,12 @@
                 }
             }
             const hash = locationHash();
-            if (location.hash !== hash) history.replaceState(null, '', hash);
-            document.getElementById('share-link').href = location.href;
+            if (location.hash !== hash && (STATE.view!=='SURFACE' || performance.now()>=nextWaypointUpdate)) {
+                history.replaceState(null, '', hash);
+                nextWaypointUpdate = performance.now()+400;
+            }
+            const share = document.getElementById('share-link');
+            if (share.hash !== hash) share.href = hash;
             document.getElementById('back-btn').style.display = STATE.view === 'GALAXY' ? 'none' : 'block';
             // Coordinates follow where you are: the star's position, the planet's orbit, your spot on the ground.
             const star = STATE.currentStar, planet = STATE.currentPlanet, player = STATE.player;
@@ -1423,8 +1426,14 @@
                 : '0, 0, 0';
             const coordsEl = document.getElementById('coords-val');
             if (coordsEl.textContent !== coords) coordsEl.textContent = coords;
+            const ground = document.getElementById('ground-coords');
+            if (STATE.view==='SURFACE' && ground.textContent!==coords) ground.textContent = coords;
         }
-        const parseLocation = hash => /^#(galaxy|system|orbit|surface)(?:\/s(\d+))?(?:\/p(\d+))?$/.exec(hash || '#galaxy');
+        function parseLocation(hash) {
+            const match = /^#(galaxy|system|orbit|surface)(?:\/s(\d+))?(?:\/p(\d+))?(?:\/at\/(-?\d{1,4}),(-?\d{1,4}))?$/.exec(hash || '#galaxy');
+            if (match?.[4] && (match[1]!=='surface' || !match[2] || !match[3])) return null;
+            return match;
+        }
         const validSeed = value => /^\d{1,10}$/.test(String(value)) && Number(value) <= 4294967295;
         async function restoreLocation(hash) {
             const match = parseLocation(hash);
@@ -1441,7 +1450,7 @@
             selectPlanet(planet);
             warpToOrbit(planet);
             await settled();
-            if (match[1] === 'surface') landOnSurface(planet);
+            if (match[1] === 'surface') landOnSurface(planet,Number(match[4]||0),Number(match[5]||0));
         }
         function travel(seed, hash) {
             const url = new URL(location.href);
@@ -1461,6 +1470,7 @@
             if (!validSeed(value)) { document.getElementById('status').textContent = 'Enter a whole-number seed from 0 to 4294967295.'; return; }
             travel(Number(value), '#galaxy');
         });
+        document.getElementById('save-spot').onclick = ()=>document.getElementById('export-btn').click();
         document.getElementById('export-btn').addEventListener('click', () => {
             const data = JSON.stringify({ version: 1, seed: STATE.seed, location: locationHash() }, null, 2);
             const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
