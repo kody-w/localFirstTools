@@ -7,24 +7,30 @@ from datetime import datetime
 import re
 from html.parser import HTMLParser
 
-APEX_PRIMARY = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
+REVIEWED_PRIMARIES = {
+    "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html",
+    "exhibitions/simulation-lab/sky-realms-game.html",
+    "monster-truck-game.html",
+}
 
 
-def prefer_apex_v5(apps):
-    """Promote V5 in an existing grouped catalog without losing the old entry."""
+def prefer_reviewed_editions(apps):
+    """Promote merged builds without losing the original or matching by basename."""
     for app in apps:
+        if app["path"] in REVIEWED_PRIMARIES:
+            continue
         for version in app.get("versions", []):
-            if version["path"] == APEX_PRIMARY:
+            if version["path"] in REVIEWED_PRIMARIES:
                 for key in ("filename", "path", "title"):
                     version[key], app[key] = app[key], version[key]
-                return
+                break
 
 
 def add_collections(categories, editions):
     # Curated editions have distinct identities even when their HTML titles match.
     for key, category in categories.items():
         apps = [a for a in category["apps"] if "collectionSource" not in a]
-        prefer_apex_v5(apps)
+        prefer_reviewed_editions(apps)
         apps.extend(a for a in editions if a["category"] == key)
         category["apps"] = apps
 
@@ -474,7 +480,7 @@ def update_vibe_gallery_config(base_path):
         for canonical_title, variants in grouped_apps.items():
             # Sort variants by filename length (original is usually shortest)
             # or try to find the one without "copy"
-            variants.sort(key=lambda x: (x["path"] != APEX_PRIMARY, len(x["filename"])))
+            variants.sort(key=lambda x: (x["path"] not in REVIEWED_PRIMARIES, len(x["filename"])))
 
             primary = variants[0]
             if len(variants) > 1:

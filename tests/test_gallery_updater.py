@@ -158,6 +158,21 @@ def test_version_grouping(mock_fs):
     assert found
 
 
+def test_reviewed_editions_do_not_collapse_unrelated_games():
+    def entry(path):
+        return dict(path=path, filename=Path(path).name, title=path)
+
+    games = [entry("sky-realms-game.html")]
+    for path in sorted(vibe_gallery_updater.REVIEWED_PRIMARIES):
+        games.append(dict(entry("extension/" + path), versions=[entry(path)]))
+    for _ in range(2):
+        vibe_gallery_updater.prefer_reviewed_editions(games)
+    assert games[0] == entry("sky-realms-game.html")
+    for game in games[1:]:
+        assert game["path"] in vibe_gallery_updater.REVIEWED_PRIMARIES
+        assert game["versions"] == [entry("extension/" + game["path"])]
+
+
 def test_apex_and_imports_survive_rebuild(mock_fs):
     primary = "exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html"
     (mock_fs / primary).parent.mkdir(parents=True)
