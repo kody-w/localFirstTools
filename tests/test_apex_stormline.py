@@ -17,12 +17,16 @@ const location = {protocol:'file:'};
 const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
+  section('function clipRoute(', "document.getElementById('lab-save-route').onclick") +
   section('function skyCircuitRoute(', 'const routeFile=') +
   section('function checkpoint(', 'function loadGame()') +
   section('function portableCheckpoint(', 'const checkpointFile=') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
   const opposing=[{t:20,p:[0,1,0]},{t:22,p:[10,1,0]}];
+  assert.deepEqual(practiceClip(opposing,.5,1.5),[{t:0,p:[0,1,6]},{t:1,p:[5,1,6]}]);
+  assert.equal(practiceClip(opposing,.5,.55),null);
+  assert.equal(practiceClip([{t:0,p:[-30,1,0]},{t:1,p:[30,1,0]}],0,1),null);
   const back=[{t:4,p:[12,1,0]},{t:7,p:[-3,1,0]}];
   const gaps=routeGaps(opposing,back,.4);
   assert(gaps.nearest.time===1 && gaps.nearest.gap<1e-9);
