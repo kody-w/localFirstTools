@@ -18,7 +18,7 @@ const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
   section('function skyCircuitRoute(', 'const routeFile=') +
-  section('function checkpoint()', 'function loadGame()') +
+  section('function checkpoint(', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
   const pinned={best:80,positions:Array(93).fill(125)};
@@ -114,10 +114,17 @@ require('node:vm').runInThisContext(
   assert(saveCheckpoint());
   setup.items.length=0;
   assert.equal(checkpoint().deck.items[0].x,4);
+  state.wave=5;
+  assert(saveCheckpoint());
+  assert.equal(checkpoint(true).wave,4);
+  assert.equal(checkpoint(true).deck.items[0].x,4);
+  assert(saveCheckpoint());
+  assert.equal(checkpoint(true).wave,4);
   guestRoute=replay;
   state.wave=9;
   saveCheckpoint();
-  assert.equal(checkpoint().wave,4);
+  assert.equal(checkpoint().wave,5);
+  assert.equal(checkpoint(true).wave,4);
   guestRoute=null;
   assert.deepEqual(checkpoint().upgrades,['Speed Boost']);
   data.set(saveSlot(),JSON.stringify({wave:2,deck:{map:true,vote:false,items:[{x:99,z:0,type:'wall'}]}}));
@@ -125,6 +132,7 @@ require('node:vm').runInThisContext(
   data.set(saveSlot(),'{"wave":3}');
   assert.equal(checkpoint().wave,3);
   setup={map:false,vote:false,items:[]};
+  assert.equal(checkpoint(true),null);
   data.set(saveSlot(),'{"wave":7,"deck":{"map":true,"items":[]}}');
   assert.equal(checkpoint().deck,undefined);
   localStorage.setItem=()=>{throw Error('quota')};
