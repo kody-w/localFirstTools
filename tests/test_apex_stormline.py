@@ -20,6 +20,11 @@ require('node:vm').runInThisContext(
   section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const plotted=plotCourse([[0,-6],[0,-6],[9,6]],6);
+  assert(validRoute(plotted));
+  assert.deepEqual(plotted.map(({t})=>t),[0,1,3,4,6.5,7.5]);
+  assert.deepEqual(plotted[0].p,[0,1.8,6]);
+  assert.deepEqual(plotted.at(-1).p,[9,1.8,6]);
   const courses=new Set();
   for(let i=0;i<366;i++){
     const day=new Date(Date.UTC(2028,0,1+i)).toISOString().slice(0,10);
