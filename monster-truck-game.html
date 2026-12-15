@@ -814,6 +814,7 @@
                     <input id="driveMetres" type="range" min="0" max="1000" aria-label="Review distance in metres">
                     <button id="drivePlay" type="button">Play</button>
                     <button id="driveStart" type="button">From start</button>
+                    <button id="driveView" type="button" aria-pressed="false">Road view</button>
                     <select id="driveSpeed" aria-label="Replay speed">
                         <option value=".25">¼×</option><option value=".5">½×</option>
                         <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
@@ -1341,6 +1342,46 @@
         document.getElementById('sectors').addEventListener('toggle',event=>{
             if(!event.target.open)pauseDrive();
         });
+        function drawRoadReplay(c,frames,tick,cx,width,tint,name){
+            const [cm,lane]=frames[tick],scale=Math.min(1,width/(road.width+48));
+            const roadX=value=>value*(road.width-truck.width)/2000;
+            const tile=Math.round(road.width*1024/384);
+            const image=trackArt.naturalWidth?trackArt:(desertTile??=paintDesert());
+            c.save();
+            c.beginPath();c.rect(cx-width/2,0,width,c.canvas.height);c.clip();
+            c.translate(cx,284);
+            c.scale(scale,scale);
+            for(let y=(cm/10+360)%tile-tile-360;y<180;y+=tile)c.drawImage(image,-tile/2,y,tile,tile);
+            for(let marker=0;marker<=100000;marker+=10000){
+                const y=(cm-marker)/10;
+                if(y < -360||y>180)continue;
+                c.fillStyle='#071421bd';
+                c.fillRect(-road.width/2,y-10,road.width,20);
+                c.fillStyle='#fff5da';
+                for(let i=0;i<24;i++)c.fillRect(-road.width/2+i*road.width/24,y-10+i%2*10,road.width/24,10);
+            }
+            c.beginPath();
+            for(let i=0;i<frames.length;i++){
+                const [distance,steer]=frames[i];
+                if(distance<cm-2000)continue;
+                if(distance>cm+4000)break;
+                c.lineTo(roadX(steer),(cm-distance)/10);
+            }
+            c.strokeStyle='#101821';c.lineWidth=11;c.stroke();
+            c.strokeStyle=tint;c.lineWidth=5;c.stroke();
+            const prev=frames[Math.max(0,tick-3)];
+            c.translate(roadX(lane),0);
+            c.rotate(Math.max(-.42,Math.min(.42,Math.atan2(roadX(lane-prev[1]),Math.max(1,(cm-prev[0])/10)))));
+            c.lineWidth=4;
+            c.strokeRect(-truck.width/2-4,-truck.height/2-4,truck.width+8,truck.height+8);
+            const sprite=truckArt.naturalWidth?truckArt:chassisFrame(Math.floor(cm/50)%5);
+            c.drawImage(sprite,-truck.width/2,-truck.height/2,truck.width,truck.height);
+            c.restore();
+            c.fillStyle='#071421de';
+            c.fillRect(cx-width/2,0,width,48);
+            c.fillStyle=tint;c.textAlign='center';c.font='bold 24px system-ui';
+            c.fillText(`${name} · ${(cm/100).toFixed(1)}m`,cx,33,width-12);
+        }
         function reviewDrive(index){
             pauseDrive();
             const panel=document.getElementById('driveReview');
@@ -1349,14 +1390,30 @@
             const slider=document.getElementById('driveMetres');
             const c=document.getElementById('driveMap').getContext('2d');
             const full=document.getElementById('driveFull');
+            const view=document.getElementById('driveView');
+            const mapLabel='Driving lines from start to finish. Left edge of road at top, right at bottom.';
+            let roadView=false,lastDraw;
+            function updateView(){
+                view.textContent=roadView?'Line chart':'Road view';
+                view.setAttribute('aria-pressed',String(roadView));
+                c.canvas.height=roadView?420:240;
+                c.canvas.setAttribute('aria-label',roadView?'Recorded truck positions and steering paths, without obstacles':mapLabel);
+            }
+            updateView();
+            view.onclick=()=>{
+                roadView=!roadView;
+                updateView();
+                draw(lastDraw);
+            };
             full.hidden=true;
             let sector=null,lo=0,hi=100000,run=drive,other=bestDrive;
             const x=cm=>20+(cm-lo)*680/(hi-lo),y=lane=>120+lane*.085;
             function line(frames,cm,color,width,at){
+                const tick=at===undefined?(cm===hi?frames.length-1:frames.findIndex(frame=>frame[0]>=cm)):Math.min(at,frames.length-1);
+                if(roadView)return tick;
                 c.beginPath();
                 for(const [distance,lane] of frames)c.lineTo(x(distance),y(lane));
                 c.lineWidth=width;c.strokeStyle=color;c.stroke();
-                const tick=at===undefined?(cm===hi?frames.length-1:frames.findIndex(frame=>frame[0]>=cm)):Math.min(at,frames.length-1);
                 if(at!==undefined)cm=frames[tick][0];
                 c.fillStyle=color;c.beginPath();c.arc(x(cm),y(frames[tick][1]),width+4,0,Math.PI*2);c.fill();
                 return tick;
@@ -1364,20 +1421,32 @@
             let last=Math.max(run.length,other?.length||0)-1;
             let cursor=0,previous=0;
             function draw(at){
+                lastDraw=at;
                 const cm=at===undefined?slider.valueAsNumber*100:run[Math.min(at,run.length-1)][0];
                 const metres=cm/100;
                 if(at!==undefined)slider.value=Math.round(metres);
-                c.clearRect(0,0,720,240);
-                c.fillStyle='#1d3541';
-                c.fillRect(sector===null?x(Math.min(9,Math.floor(metres/100))*10000):20,30,sector===null?68:680,180);
-                c.fillStyle='#546275';
-                for(let i=0;i<=10;i++)c.fillRect(20+i*68,30,2,180);
-                c.fillRect(20,119,680,2);
-                c.fillStyle='#fff5da';c.font='bold 22px monospace';
-                c.fillText('LEFT',20,23);c.fillText('RIGHT',20,233);
-                c.fillRect(x(cm)-1,20,2,200);
+                if(!roadView){
+                    c.clearRect(0,0,720,240);
+                    c.fillStyle='#1d3541';
+                    c.fillRect(sector===null?x(Math.min(9,Math.floor(metres/100))*10000):20,30,sector===null?68:680,180);
+                    c.fillStyle='#546275';
+                    for(let i=0;i<=10;i++)c.fillRect(20+i*68,30,2,180);
+                    c.fillRect(20,119,680,2);
+                    c.fillStyle='#fff5da';c.font='bold 22px monospace';
+                    c.fillText('LEFT',20,23);c.fillText('RIGHT',20,233);
+                    c.fillRect(x(cm)-1,20,2,200);
+                }
                 const ghost=other&&line(other,cm,'#ff98ed',8,at);
                 const tick=line(run,cm,'#6fffe5',4,at);
+                if(roadView){
+                    c.save();
+                    drawRoadReplay(c,run,tick,other?180:360,other?360:720,'#6fffe5','You');
+                    if(other){
+                        drawRoadReplay(c,other,ghost,540,360,'#ff98ed',rival?'Rival':'Prior best');
+                        c.fillStyle='#071421';c.fillRect(358,0,4,420);
+                    }
+                    c.restore();
+                }
                 if(at===undefined)cursor=tick;
                 let text=`${metres}m · You (mint) ${(tick/TARGET_FPS).toFixed(2)}s`;
                 if(at!==undefined){
@@ -2554,15 +2623,17 @@
             for(let x=-10;x<=10;x+=5)plate('#ffe998',x-1.5,-6,3,2);
         }
         paintChassis(truckFrames[0],0);
-        function drawFallbackTruck() {
-            const phase=Math.floor(truck.wheelRotation*2)%5;
+        function chassisFrame(phase){
             if(!truckFrames[phase]){
                 const sprite=document.createElement('canvas');
                 sprite.width=truckFrames[0].width;sprite.height=truckFrames[0].height;
                 paintChassis(sprite,phase);
                 truckFrames[phase]=sprite;
             }
-            ctx.drawImage(truckFrames[phase],-truck.width/2,-truck.height/2,truck.width,truck.height);
+            return truckFrames[phase];
+        }
+        function drawFallbackTruck() {
+            ctx.drawImage(chassisFrame(Math.floor(truck.wheelRotation*2)%5),-truck.width/2,-truck.height/2,truck.width,truck.height);
         }
 
         const hazardArt=new Map();
