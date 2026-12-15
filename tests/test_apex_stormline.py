@@ -51,6 +51,10 @@ require('node:vm').runInThisContext(
   const sky={time:12,splits:[1,2,3,4,5],points:[[0,2,-8],[3,7,-12,6.75],[12,2,-8,3]]};
   const adapted=skyCircuitRoute(sky);
   assert.equal(adapted.scale,1);
+  const layoutLap={...sky,format:'sky-layout-v1',course:'ac1-6-cacada',splits:[1,5]};
+  assert.equal(skyCircuitRoute(layoutLap).scale,.8);
+  assert.equal(skyCircuitRoute({...layoutLap,splits:[1,2,5]}),null);
+  assert.equal(skyCircuitRoute({...layoutLap,course:'AC1-6-00'}),null);
   assert.equal(JSON.stringify(adapted.frames[0]),'{"t":0,"p":[0,1.8,6]}');
   assert.equal(JSON.stringify(adapted.frames[1]),'{"t":3,"p":[5,5.55,2]}');
   sky.points[1][2]=300;
