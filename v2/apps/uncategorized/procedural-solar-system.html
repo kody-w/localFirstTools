@@ -1012,6 +1012,7 @@
             <button id="sunrise" class="secondary">Next sunrise</button>
             <button id="sunset" class="secondary">Next sunset</button>
             <button id="next-eclipse" class="secondary" hidden>Next eclipse</button>
+            <button id="global-totality" class="secondary" hidden>Next totality anywhere</button>
             <canvas id="eclipse-disc" width="400" height="240" hidden aria-label="Apparent stellar disc behind the parent planet"></canvas>
             <span id="eclipse-label"></span>
             <div id="eclipse-times" hidden></div>
@@ -1613,6 +1614,7 @@
         let eclipseWindow=null;
         let playingForecast=false,forecastStart=0,nextForecastFrame=0;
         function stopForecast(){
+            cancelTotalitySearch();
             playingForecast=false;
             if(recording?.state==='recording')recording.stop();
             if(eclipseWindow){
@@ -1691,6 +1693,7 @@
             startForecast();
         };
         function startForecast(range=null){
+            cancelTotalitySearch();
             eclipseWindow=range;
             if(range)eclipsePlay.textContent=recording?'Stop & save eclipse':'Stop eclipse';
             forecastStart=performance.now()-(range?0:forecast.valueAsNumber*500);
@@ -1784,6 +1787,7 @@
         const dayBearings=new Float64Array(dayAngles.length);
         const eclipses=new Float64Array(dayAngles.length);
         const eclipseButton=document.getElementById('next-eclipse');
+        const globalTotality=document.getElementById('global-totality');
         const eclipseDisc=document.getElementById('eclipse-disc');
         const eclipseLabel=document.getElementById('eclipse-label');
         const eclipseCard=document.getElementById('eclipse-card');
@@ -1870,6 +1874,7 @@
         function showEclipse(normal,offset){
             const moon=focusedObject.userData.type==='moon';
             eclipseButton.hidden=!moon;
+            globalTotality.hidden=!moon;
             const event=moon&&eclipseAt(offset*60,normal,true);
             eclipsePlay.hidden=!eclipseWindow&&(!event?.type||playingForecast);
             eclipseRecord.hidden=!videoType||!event?.type||playingForecast;
@@ -2034,25 +2039,23 @@
             stopForecast();
             inspectSurface(eclipseSite.x,eclipseSite.y);
         };
-        function paintEclipseShadow(ctx){
-            shadowKey.hidden=true;
-            if(focusedObject.userData.type!=='moon')return;
+        const rowWeights=Array.from({length:128},(_,y)=>Math.sin((y+.5)*Math.PI/128));
+        const globeWeight=256*rowWeights.reduce((a,b)=>a+b,0);
+        function scanShadow(offset,pixels=null){
             const sun=new THREE.Vector3(),parent=new THREE.Vector3();
-            forecastSun(forecast.valueAsNumber*60,sun,parent);
+            forecastSun(offset*60,sun,parent);
             const r=focusedObject.geometry.parameters.radius;
             const s=star.geometry.parameters.radius,p=focusedObject.parent.geometry.parameters.radius;
             const a=sun.lengthSq()+r*r,b=parent.lengthSq()+r*r,d=sun.dot(parent)+r*r;
-            let highest=-Infinity,hasTotal=false;
-            eclipseSite=null;
-            shadow.data.fill(0);
+            let highest=-Infinity,hasTotal=false,site=null,area=0;
+            if(pixels)pixels.fill(0);
             for(let x=0;x<256;x++){
                 const phi=(x+.5)*Math.PI/128;
                 const sx=-Math.cos(phi)*sun.x+Math.sin(phi)*sun.z;
                 const px=-Math.cos(phi)*parent.x+Math.sin(phi)*parent.z;
                 for(let y=0;y<128;y++){
-                    const theta=(y+.5)*Math.PI/128;
-                    const u=sx*Math.sin(theta)+sun.y*Math.cos(theta);
-                    const v=px*Math.sin(theta)+parent.y*Math.cos(theta);
+                    // Both orbital vectors lie in the equatorial plane.
+                    const u=sx*rowWeights[y],v=px*rowWeights[y];
                     if(u<=r-s||v<=r-p)continue;
                     const sd=a-2*r*u,pd=b-2*r*v;
                     if(pd>=sd)continue;
@@ -2060,19 +2063,71 @@
                     const dot=d-r*(u+v),limb=Math.sqrt(Math.max(0,(sd-s*s)*(pd-p*p)));
                     if(dot<=limb-s*p)continue;
                     const total=dot>=limb+s*p && p*p*sd>=s*s*pd;
-                    const index=(y*256+x)*4;
-                    shadow.data[index]=total?79:255;
-                    shadow.data[index+1]=total?24:161;
-                    shadow.data[index+2]=total?153:43;
-                    shadow.data[index+3]=total?186:130;
+                    if(total)area+=rowWeights[y];
+                    if(pixels){
+                        const index=(y*256+x)*4;
+                        pixels[index]=total?79:255;
+                        pixels[index+1]=total?24:161;
+                        pixels[index+2]=total?153:43;
+                        pixels[index+3]=total?186:130;
+                    }
                     // At a fixed epoch, stellar elevation increases with the normal's projection onto the star vector.
                     if((total&&!hasTotal)||(total===hasTotal&&u>highest)){
                         highest=u;
                         hasTotal=total;
-                        eclipseSite={x,y};
+                        site={x,y};
                     }
                 }
             }
+            return {site,area:area/globeWeight,hasTotal};
+        }
+        let totalityFrame=null;
+        function cancelTotalitySearch(){
+            if(totalityFrame===null)return;
+            cancelAnimationFrame(totalityFrame);
+            totalityFrame=null;
+            globalTotality.textContent='Next totality anywhere';
+            forecastEvent.textContent='';
+        }
+        globalTotality.onclick=()=>{
+            if(totalityFrame!==null)return cancelTotalitySearch();
+            stopForecast();
+            const step=Number(forecast.step);
+            let i=Math.round(forecast.valueAsNumber/step),skip=scanShadow(i*step).hasTotal,peak=null;
+            globalTotality.textContent='Cancel search';
+            function search(){
+                const until=performance.now()+7;
+                while(++i<dayAngles.length){
+                    const offset=i*step,event=scanShadow(offset);
+                    if(!event.hasTotal){
+                        skip=false;
+                        if(peak)break;
+                    }else if(!skip&&(!peak||event.area>peak.area)){
+                        peak={...event,offset};
+                    }
+                    if(performance.now()>=until){
+                        forecastEvent.textContent=`Scanning moon · +${offset.toFixed(2)} Myr`;
+                        totalityFrame=requestAnimationFrame(search);
+                        return;
+                    }
+                }
+                cancelTotalitySearch();
+                if(!peak){
+                    forecastEvent.textContent='No further totality on the forecast grid.';
+                    return;
+                }
+                setForecast(peak.offset);
+                inspectSurface(peak.site.x,peak.site.y);
+                if(!nightVisible&&horizon.hidden)atlasLight.click();
+                forecastEvent.textContent=`Totality · +${peak.offset.toFixed(2)} Myr · ~${(peak.area*100).toFixed(2)}% of the moon at peak coverage`;
+            }
+            totalityFrame=requestAnimationFrame(search);
+        };
+        function paintEclipseShadow(ctx){
+            shadowKey.hidden=true;
+            if(focusedObject.userData.type!=='moon')return;
+            const {site,hasTotal}=scanShadow(forecast.valueAsNumber,shadow.data);
+            eclipseSite=site;
             if(!eclipseSite)return;
             const label=hasTotal?'Highest sun in totality':'Highest sun in shadow';
             if(shadowSite.textContent!==label)shadowSite.textContent=label;
@@ -2136,6 +2191,7 @@
             atlasLight.textContent=(nightVisible?'Hide':'Show')+(focusedObject.userData.type==='moon'?' night & eclipses':' night side');
         }
         function inspectSurface(x,y) {
+            cancelTotalitySearch();
             forecastEvent.textContent = '';
             atlasShare.textContent = forecast.valueAsNumber ? 'Copy forecast link' : 'Copy site link';
             const {width,height} = atlasMap;
