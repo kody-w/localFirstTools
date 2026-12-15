@@ -35,9 +35,13 @@ require('node:vm').runInThisContext(
   replay=[{t:40,p:[0,0,0]},{t:41,p:[0,6,0]},{t:42,p:[0,0,0]}];
   for(const hz of [.5,30,60,144]){
     chasePrevious=[0,0,0];chaseTime=0;
+    sprintLegs=fileLegs(2);sprintTimes=new Float64Array(6);sprintTrace=[];
     for(let i=0;i<2*hz;i++)scoreChase(i/hz,(i+1)/hz,Math.floor(i/hz),[0,0,0]);
     assert(Math.abs(chaseTime-1)<1e-9);
+    assert.deepEqual(Array.from(sprintTimes,t=>Math.round(t*6)),[2,1,0,0,1,2]);
+    assert.equal(sprintTrace.at(-1).t,2);
   }
+  sprintLegs=null;
   assert(validDeck([{type:'wall',x:8,z:4}]));
   assert(!validDeck([{type:'wall',x:99,z:4}]));
   assert(!validDeck([{type:'constructor',x:1,z:2}]));

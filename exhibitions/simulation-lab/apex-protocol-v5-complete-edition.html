@@ -1321,6 +1321,7 @@
                     <button type="button" id="lab-local-route" hidden>Return to saved route</button>
                     <div id="lab-guest" hidden>
                         <button type="button" id="lab-chase">Chase file ghost</button>
+                        <button type="button" id="lab-race">Time trial · No waves</button>
                         Stay within 3 m from arena spawn. Restart to beat your session best. No saves.
                     </div>
                 </div>
@@ -7734,7 +7735,10 @@
             [8,-12,6,'RIGHT'],[9,0,6,'FORWARD'],[11,0,-18,'HOLD'],[12,0,-18,'FINISH']]
             .map(([t,x,z,cue])=>({t,p:[x,1.8,z],cue}));
         let chaseTime=0, chaseBest=null, chasePrevious;
-        const sprintTimes=new Float64Array(neonEight.length-1);
+        let sprintLegs=null,sprintTimes;
+        function fileLegs(duration){
+            return Array.from({length:7},(_,i)=>({t:duration*(i/6),cue:`Part ${i+1}`}));
+        }
         let sprintTrace=[];
         // Intersect the relative motion segment with the 3 m scoring sphere.
         function timeInside(a,b,seconds){
@@ -7763,14 +7767,21 @@
                     };
                     const inside=timeInside(relative(from),relative(until),until-from);
                     chaseTime+=inside;
-                    if(guestRoute===neonEight)sprintTimes[index]+=inside;
+                    if(sprintLegs){
+                        for(let i=0;i<sprintTimes.length;i++){
+                            const lo=Math.max(from,sprintLegs[i].t),hi=Math.min(until,sprintLegs[i+1].t);
+                            if(lo<hi)sprintTimes[i]+=lo===from&&hi===until?inside:timeInside(relative(lo),relative(hi),hi-lo);
+                        }
+                    }
                     from=until;
                 }
                 index++;
             }
-            if(guestRoute===neonEight && end>start){
-                while(sprintTrace.length<=360 && sprintTrace.length/30<=end){
-                    const t=sprintTrace.length/30;
+            if(sprintLegs && end>start){
+                const duration=sprintLegs.at(-1).t;
+                while(sprintTrace.length<=Math.ceil(duration*30)){
+                    const t=Math.min(duration,sprintTrace.length/30);
+                    if(t>end)break;
                     const p=player.map((v,j)=>chasePrevious[j]+(v-chasePrevious[j])*(t-start)/(end-start));
                     sprintTrace.push({t,p});
                 }
@@ -7901,6 +7912,8 @@
             }
             document.getElementById('lab-local-route').hidden=name!=='File';
             document.getElementById('lab-guest').hidden=name!=='File';
+            const duration=previewRoute.length?previewRoute.at(-1).t-previewRoute[0].t:0;
+            document.getElementById('lab-race').hidden=duration<.1 || duration>180;
             document.getElementById('lab-route').hidden=!previewRoute.length;
             if(previewRoute.length){
                 routeLengths=[0];
@@ -8123,15 +8136,21 @@
         const routeFile=document.getElementById('lab-route-file');
         document.getElementById('lab-open-route').onclick=()=>routeFile.click();
         document.getElementById('lab-local-route').onclick=()=>{refreshRoute();drawDeck()};
-        function startChase(route){
+        function startChase(route,trial=false){
             guestRoute=route;
+            sprintLegs=route===neonEight?neonEight:trial?fileLegs(route.at(-1).t):null;
             chaseBest=null;
-            setup={items:draft,map:route!==neonEight && mapToggle.checked,vote:false,ghost:true};
+            setup={items:draft,map:!sprintLegs && mapToggle.checked,vote:false,ghost:true};
             stopRoute();
             lab.close();
             startGame();
         }
         document.getElementById('lab-sprint').onclick=()=>startChase(neonEight);
+        document.getElementById('lab-race').onclick=()=>{
+            if(previewName!=='File'||!previewRoute.length)return;
+            const origin=previewRoute[0].t,duration=previewRoute.at(-1).t-origin;
+            if(duration>=.1 && duration<=180)startChase(previewRoute.map(({t,p})=>({t:t-origin,p})),true);
+        };
         document.getElementById('lab-chase').onclick=()=>{
             if(previewName==='File'&&previewRoute.length)startChase(previewRoute);
         };
@@ -8329,7 +8348,7 @@
         function beginLab(){
             elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
             chaseTime=0;
-            sprintTimes.fill(0);
+            sprintTimes=new Float64Array(sprintLegs?sprintLegs.length-1:0);
             sprintTrace=[];
             if(guestRoute)chasePrevious=state.player.position.toArray();
             track=[];replay=[];
@@ -8399,18 +8418,19 @@
                     const gap=Math.hypot(p.x-g.x,p.y-g.y-.8,p.z-g.z);
                     const duration=replay.at(-1).t-replay[0].t;
                     const accuracy=100*(chaseTime/(Math.min(elapsed,duration)||1));
-                    const percent=guestRoute===neonEight?Math.floor(accuracy+1e-8):Math.round(accuracy);
+                    const percent=sprintLegs?Math.floor(accuracy+1e-8):Math.round(accuracy);
                     if(!echo.visible)chaseBest=Math.max(chaseBest??0,percent);
                     status=echo.visible?`FILE GHOST · ${gap.toFixed(1)}m apart · ${percent}% within 3m`:
                         `ROUTE ENDED · ${percent}% within 3m · ${chaseTime.toFixed(1)} / ${duration.toFixed(1)}s · RESTART TO RETRY`;
                     if(chaseBest!==null)status+=` · BEST ${chaseBest}%`;
                     courseGuide??=makeCourseGuide();
                     courseGuide.updateCourse(cursor,gap);
-                    if(guestRoute===neonEight){
-                        const next=replay[cursor+1];
+                    if(sprintLegs){
+                        const leg=sprintLegs.findIndex(frame=>frame.t>elapsed);
+                        const next=sprintLegs[leg];
                         document.getElementById('relay-label').textContent=next?
-                            `${replay[cursor].cue} · ${next.cue} in ${(next.t-elapsed).toFixed(1)}s`:
-                            percent>=75?'NEON EIGHT · CLEARED':'NEON EIGHT · TARGET 75%';
+                            `${sprintLegs[leg-1].cue} · ${leg===sprintLegs.length-1?'FINISH':next.cue} in ${(next.t-elapsed).toFixed(1)}s`:
+                            percent>=75?'CLEARED':'TARGET 75%';
                         document.getElementById('relay-bar').style.transform=`scaleX(${Math.min(1,elapsed/duration)})`;
                         if(!next)finishSprint(percent);
                         status=echo.visible?`${gap.toFixed(1)}m apart · ${percent}% / 75%`+(chaseBest===null?'':` · BEST ${chaseBest}%`):status;
@@ -8672,6 +8692,8 @@
 
         function showMenu() {
             guestRoute=null;
+            sprintLegs=null;
+            sprintTrace=[];
             setup=menuSetup;
             relay.visible=false;
             document.querySelectorAll('#title-screen .menu-button').forEach((button,i)=>button.classList.toggle('selected',i===0));
@@ -8789,10 +8811,10 @@
             updateScore();
             updateEnemyCount();
 
-            if(guestRoute===neonEight){
+            if(sprintLegs){
                 waveEvents.length=0;
                 relay.visible=false;
-                document.getElementById('wave-display').textContent='NEON EIGHT';
+                document.getElementById('wave-display').textContent=guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL';
                 document.getElementById('wave-announce').classList.remove('show');
             }else spawnWave(state.wave);
 
@@ -8865,9 +8887,9 @@
             const canvas=document.getElementById('sprint-trace'),c=canvas.getContext('2d');
             if(!canvas.clientWidth || !canvas.clientHeight || !sprintTrace.length)return;
             const t=reviewTime.valueAsNumber;
-            const player=sampleRoute(sprintTrace,t),runner=sampleRoute(neonEight,t);
+            const player=sampleRoute(sprintTrace,t),runner=sampleRoute(guestRoute,t);
             const gap=Math.hypot(...player.map((v,i)=>v-runner[i]));
-            const bounds=[...neonEight,...sprintTrace];
+            const bounds=[...guestRoute,...sprintTrace];
             const xs=bounds.map(({p})=>p[0]),zs=bounds.map(({p})=>p[2]);
             const left=Math.min(...xs)-4,top=Math.min(...zs)-4;
             const w=Math.max(...xs)+4-left,h=Math.max(...zs)+4-top;
@@ -8877,7 +8899,7 @@
             c.scale(canvas.width/canvas.clientWidth,canvas.height/canvas.clientHeight);
             c.translate((canvas.clientWidth-w*scale)/2-left*scale,(canvas.clientHeight-h*scale)/2-top*scale);
             c.scale(scale,scale);
-            for(const [frames,point,color,width] of [[neonEight,runner,'#ff9afa',5],[sprintTrace,player,'#62fff4',2]]){
+            for(const [frames,point,color,width] of [[guestRoute,runner,'#ff9afa',5],[sprintTrace,player,'#62fff4',2]]){
                 c.strokeStyle=color;c.fillStyle=color;c.lineWidth=width/scale;
                 c.beginPath();
                 for(const {p} of frames)c.lineTo(p[0],p[2]);
@@ -8897,26 +8919,29 @@
         function finishSprint(percent){
             const splits=document.getElementById('sprint-splits');
             splits.replaceChildren();
-            reviewTime.value=6;
+            const total=sprintLegs.at(-1).t;
+            reviewTime.max=total;
+            reviewTime.value=total/2;
             let worst=.005,tip=percent===100?'Perfect tracking. Every leg was inside 3 m.':'Less than 0.01s lost per leg.';
             sprintTimes.forEach((inside,i)=>{
-                const {t,cue}=neonEight[i],duration=neonEight[i+1].t-t;
+                const {t,cue}=sprintLegs[i],duration=sprintLegs[i+1].t-t;
+                const stamp=Number(t.toFixed(2));
                 const lost=duration-inside;
                 const row=document.createElement('div'),bar=document.createElement('progress');
                 bar.max=duration;
                 bar.value=inside;
-                bar.setAttribute('aria-label',`${t}s ${cue} time in range`);
-                row.append(`${t}s ${cue}`,bar,`${Math.floor(100*inside/duration+1e-8)}%`);
+                bar.setAttribute('aria-label',`${stamp}s ${cue} time in range`);
+                row.append(`${stamp}s ${cue}`,bar,`${Math.floor(100*inside/duration+1e-8)}%`);
                 if(lost>.005)row.className='lost';
                 splits.append(row);
                 if(lost>worst){
                     worst=lost;
                     reviewTime.value=t+duration/2;
-                    tip=`Most time lost: ${lost.toFixed(2)}s on ${cue} at ${t}s.`;
+                    tip=`Most time lost: ${lost.toFixed(2)}s on ${cue} at ${stamp}s.`;
                 }
             });
-            document.getElementById('sprint-grade').textContent=`NEON EIGHT · ${percent}%`;
-            document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / 12s in range · Best ${chaseBest}%`;
+            document.getElementById('sprint-grade').textContent=`${guestRoute===neonEight?'NEON EIGHT':'FILE TRIAL'} · ${percent}%`;
+            document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / ${Number(total.toFixed(2))}s in range · Best ${chaseBest}%`;
             document.getElementById('sprint-tip').textContent=tip;
             gameOver();
             drawSprintTrace();
@@ -8935,8 +8960,8 @@
             document.getElementById('final-wave').textContent = state.wave;
             document.getElementById('final-score').textContent = state.score.toLocaleString();
             const results=document.getElementById('gameover-screen');
-            results.classList.toggle('sprint-result',guestRoute===neonEight);
-            document.getElementById('sprint-result').hidden=guestRoute!==neonEight;
+            results.classList.toggle('sprint-result',!!sprintLegs);
+            document.getElementById('sprint-result').hidden=!sprintLegs;
             results.querySelectorAll('.menu-button').forEach((button,i)=>button.classList.toggle('selected',i===0));
             results.classList.remove('hidden');
             results.scrollTop=0;
@@ -8944,7 +8969,7 @@
             state.menuSelection = 0;
 
             document.exitPointerLock();
-            if(guestRoute!==neonEight)vibrateController(1, 1, 500);
+            if(!sprintLegs)vibrateController(1, 1, 500);
         }
 
         // ═══════════════════════════════════════════════════════════════
@@ -8975,7 +9000,7 @@
                 orbital.rotation.y+=deltaTime*.012;
             }
             if (state.current === GameState.PLAYING) {
-                if(guestRoute!==neonEight)advanceWave(deltaTime);
+                if(!sprintLegs)advanceWave(deltaTime);
             }
             if (state.current === GameState.PLAYING) {
                 updatePlayer(deltaTime);
