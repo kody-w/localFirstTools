@@ -483,8 +483,8 @@
                     <p></p>
                     <details id="flight-review" hidden>
                         <summary>Review flight path</summary>
-                        <canvas id="flight-map" width="560" height="560" aria-label="Flight paths from above, north up"></canvas>
-                        <input id="flight-scrub" type="range" min="0" max="1000" aria-label="Review flight time">
+                        <canvas id="flight-map" width="560" height="560" aria-label="Race paths from above, north up"></canvas>
+                        <input id="flight-scrub" type="range" min="0" max="1000" aria-label="Review race time">
                         <output id="flight-position" for="flight-scrub"></output>
                     </details>
                 </div>
@@ -752,7 +752,7 @@
         const chart = document.getElementById('minimap').getContext('2d');
         const split = document.getElementById('circuit');
         let gate, target = 0, started = null, best = Infinity, finish = '', nextChart = 0;
-        let recordLap = null, lap = null, comparison = '', ghostIndex = 0;
+        let recordLap = null, lap = null, comparison = '', ghostIndex = 0, lapInterval=.1;
         let rival=null, pendingRival=null;
         function validLap(replay){
             return Number.isFinite(replay?.time) && replay.time>0 && Array.isArray(replay.splits) &&
@@ -883,18 +883,18 @@
                 if (started === null) {
                     started = crossed;
                     lap = {splits:[],points:[[0,point.x,point.z,point.y]]};
+                    lapInterval=.1;
                     ghostIndex = 0;
                     comparison = rival ? '\nPink pilot: rival' : recordLap?.points.length ? '\nPink pilot: best lap' : '';
                 } else if (!target) {
                     const seconds = (crossed-started)/1000;
                     finish = `${seconds.toFixed(2)}s ${seconds < best ? '· NEW BEST' : '· FINISH'}`;
                     addChatMessage('Sky Circuit', finish + (best < Infinity ? ` · ${paceDelta(seconds-best)}` : ''));
+                    if (lap.points.at(-1)?.[0]>=seconds) lap.points.pop();
+                    lap.points.push([seconds,point.x,point.z,point.y]);
                     if(timeTrial)showLapReport([...lap.splits,seconds],rival || recordLap);
                     if (seconds < best) {
                         best = seconds;
-                        if (lap.points.at(-1)?.[0]>=seconds) lap.points.pop();
-                        if (lap.points.length < 1801) lap.points.push([seconds,point.x,point.z,point.y]);
-                        else lap.points = [];
                         recordLap = {...lap,time:seconds};
                         updateLapActions();
                         try {
@@ -917,8 +917,11 @@
             if (now < nextChart) return;
             nextChart = now + 60;
             const elapsed = (now-started)/1000;
-            if (started !== null && lap.points.length < 1801 &&
-                (!lap.points.length || elapsed-lap.points[lap.points.length-1][0] >= .1)) {
+            if (started !== null && elapsed-lap.points.at(-1)[0]>=lapInterval) {
+                if(lap.points.length>=1800){
+                    lap.points=lap.points.filter((_,i)=>i%2===0);
+                    lapInterval*=2;
+                }
                 lap.points.push([elapsed,+x.toFixed(2),+z.toFixed(2),+player.position.y.toFixed(2)]);
             }
             const distance = Math.round(Math.hypot(x-gate.position.x,z-gate.position.z));
@@ -1502,28 +1505,39 @@
             lapSectors.querySelector('p').textContent=!benchmark?(islandFlight?'Fly again to compare each leg.':'First sector record. Race your pink ghost next lap.'):
                 lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every reference sector.';
             lapSectors.hidden=false;
-            if(islandFlight)prepareFlightReview(reviewAt);
+            prepareRaceReview(reviewAt);
             skyBreak.scrollTop=0;
         }
-        function prepareFlightReview(at){
+        function prepareRaceReview(at){
             const review=document.getElementById('flight-review');
             const scrub=document.getElementById('flight-scrub');
             const c=document.getElementById('flight-map').getContext('2d');
-            const track=flightTrack,other=rival?.points || flightGhost,duration=track.at(-1)[0];
+            const track=islandFlight?flightTrack:lap.points;
+            review.hidden=track.length<2;
+            if(review.hidden)return;
+            const reference=rival?.points || (islandFlight?flightGhost:recordLap?.points);
+            const other=reference?.length?reference:null,duration=track.at(-1)[0];
+            const gates=islandFlight?flightPath:route.map(([x,z])=>[x,3,z,2.1]);
+            const bounds=[...track,...(other||[])];
+            const xs=[...bounds.map(p=>p[1]),...gates.map(g=>g[0])];
+            const zs=[...bounds.map(p=>p[2]),...gates.map(g=>g[2])];
+            const cx=(Math.max(...xs)+Math.min(...xs))/2,cz=(Math.max(...zs)+Math.min(...zs))/2;
+            const scale=460/Math.max(Math.max(...xs)-Math.min(...xs),Math.max(...zs)-Math.min(...zs));
+            const mapX=x=>280+(x-cx)*scale,mapZ=z=>280+(z-cz)*scale;
             const opponent=rival?'Rival':'Prior best';
-            review.hidden=false;
+            review.querySelector('summary').textContent=islandFlight?'Review flight path':'Review lap path';
             review.open=false;
             scrub.value=1000*at/duration;
             function drawPath(points,time,color,width){
                 c.beginPath();
-                for(const [,x,z] of points)c.lineTo(280+x,280+z);
+                for(const [,x,z] of points)c.lineTo(mapX(x),mapZ(z));
                 c.strokeStyle=color;c.lineWidth=width;c.stroke();
                 const index=points.findIndex(p=>p[0]>=time);
                 const end=index<0?points.at(-1):points[index];
                 const start=index>0?points[index-1]:end;
                 const fraction=start===end?0:(time-start[0])/(end[0]-start[0]);
-                const point=new THREE.Vector3(start[1],start[3],start[2]).lerp(new THREE.Vector3(end[1],end[3],end[2]),fraction);
-                c.beginPath();c.arc(280+point.x,280+point.z,width+5,0,2*Math.PI);
+                const point=new THREE.Vector3(start[1],start[3]??3,start[2]).lerp(new THREE.Vector3(end[1],end[3]??3,end[2]),fraction);
+                c.beginPath();c.arc(mapX(point.x),mapZ(point.z),width+5,0,2*Math.PI);
                 c.fillStyle=color;c.fill();
                 return point;
             }
@@ -1531,10 +1545,11 @@
                 const time=duration*(scrub.valueAsNumber/1000);
                 c.clearRect(0,0,560,560);
                 c.font='bold 23px monospace';c.textAlign='center';
-                flightPath.forEach(([x,,z,r],i)=>{
-                    c.beginPath();c.arc(280+x,280+z,r||22,0,2*Math.PI);
+                gates.forEach(([x,,z,r],i)=>{
+                    c.beginPath();c.arc(mapX(x),mapZ(z),Math.max(8,(r||22)*scale),0,2*Math.PI);
                     c.fillStyle='#19374a';c.fill();
-                    c.fillStyle='#ffda81';c.fillText(i===5?'H':String(i+1),280+x,264+z);
+                    const label=islandFlight?(i===5?'H':String(i+1)):(i?String(i):'F');
+                    c.fillStyle='#ffda81';c.fillText(label,mapX(x)+(islandFlight?0:x>0?22:-22),mapZ(z)-16);
                 });
                 const ghost=other&&drawPath(other,time,'#ff98ed',9);
                 const pilot=drawPath(track,time,'#62fff4',4);
