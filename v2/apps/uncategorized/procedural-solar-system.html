@@ -974,6 +974,8 @@
         <h2 id="atlas-title"></h2>
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
         <output id="atlas-readout"></output>
+        <p id="solar-elevation"></p>
+        <button id="atlas-light" aria-pressed="false">Show night side</button>
         <button id="atlas-share">Copy site link</button>
         <button id="atlas-orbit">Orbit above site</button>
         <button id="atlas-save">Save map PNG</button>
@@ -1467,18 +1469,73 @@
             camera.lookAt(controls.target);
         }
         let atlasX = 0, atlasY = 0;
+        const atlasLight = document.getElementById('atlas-light');
+        const elevation = document.getElementById('solar-elevation');
+        const localSun = new THREE.Vector3();
+        const shadeMap = document.createElement('canvas');
+        shadeMap.width = 256;
+        shadeMap.height = 128;
+        const shadeContext = shadeMap.getContext('2d');
+        const shade = shadeContext.createImageData(256,128);
+        let nightVisible = false, nextSunUpdate = 0;
+
+        function surfaceNormal(u,v) {
+            // Match SphereGeometry's longitude origin and the canvas's top-down rows.
+            const phi = 2*Math.PI*u, theta = Math.PI*v;
+            return new THREE.Vector3(-Math.cos(phi)*Math.sin(theta),Math.cos(theta),Math.sin(phi)*Math.sin(theta));
+        }
+        function selectedNormal() {
+            return surfaceNormal((atlasX+.5)/atlasMap.width,(atlasY+.5)/atlasMap.height);
+        }
+        function updateSun() {
+            star.getWorldPosition(localSun);
+            focusedObject.worldToLocal(localSun).normalize();
+            const angle = Math.asin(THREE.MathUtils.clamp(selectedNormal().dot(localSun),-1,1))*180/Math.PI;
+            elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon`;
+            if (nightVisible) paintAtlas();
+            nextSunUpdate = performance.now()+100;
+        }
+        function paintNight(ctx) {
+            for (let x=0;x<256;x++) {
+                const phi = (x+.5)*Math.PI/128;
+                const horizontal = -Math.cos(phi)*localSun.x+Math.sin(phi)*localSun.z;
+                for (let y=0;y<128;y++) {
+                    const theta = (y+.5)*Math.PI/128;
+                    const light = horizontal*Math.sin(theta)+localSun.y*Math.cos(theta);
+                    const index = (y*256+x)*4;
+                    shade.data[index+2] = 32;
+                    shade.data[index+3] = 180*THREE.MathUtils.clamp(.5-light*6,0,1);
+                }
+            }
+            shadeContext.putImageData(shade,0,0);
+            ctx.drawImage(shadeMap,0,0,atlasMap.width,atlasMap.height);
+        }
+        atlasLight.onclick = ()=>{
+            nightVisible = !nightVisible;
+            atlasLight.setAttribute('aria-pressed',String(nightVisible));
+            atlasLight.textContent = nightVisible ? 'Hide night side' : 'Show night side';
+            updateSun();
+            if (!nightVisible) paintAtlas();
+        };
         function inspectSurface(x,y) {
             atlasShare.textContent = 'Copy site link';
             const {width,height} = atlasMap;
             atlasX = (Math.floor(x)+width)%width;
             atlasY = Math.max(0,Math.min(height-1,Math.floor(y)));
-            const ctx = atlasMap.getContext('2d');
-            ctx.drawImage(focusedObject.material.map.image,0,0);
+            const ctx = focusedObject.material.map.image.getContext('2d');
             const rgb = ctx.getImageData(atlasX,atlasY,1,1).data;
             const hex = Array.from(rgb.slice(0,3),c=>c.toString(16).padStart(2,'0')).join('');
             const lat = 90-180*(atlasY+.5)/height, lon = 360*(atlasX+.5)/width-180;
             document.getElementById('atlas-readout').textContent =
                 `${Math.abs(lat).toFixed(1)}°${lat<0?'S':'N'} · ${Math.abs(lon).toFixed(1)}°${lon<0?'W':'E'} · #${hex}`;
+            updateSun();
+            if (!nightVisible) paintAtlas();
+        }
+        function paintAtlas() {
+            const ctx = atlasMap.getContext('2d');
+            const width = atlasMap.width;
+            ctx.drawImage(focusedObject.material.map.image,0,0);
+            if (nightVisible) paintNight(ctx);
             ctx.beginPath();
             ctx.arc(atlasX,atlasY,Math.max(4,width/80),0,Math.PI*2);
             ctx.lineWidth = width/240;
@@ -1501,11 +1558,7 @@
         }
         atlasOpen.onclick = ()=>openAtlas(trackedSite?.x,trackedSite?.y);
         atlasOrbit.onclick = ()=>{
-            const phi = 2*Math.PI*(atlasX+.5)/atlasMap.width;
-            const theta = Math.PI*(atlasY+.5)/atlasMap.height;
-            // Match SphereGeometry's longitude origin and the canvas's top-down rows.
-            const normal = new THREE.Vector3(-Math.cos(phi)*Math.sin(theta),Math.cos(theta),Math.sin(phi)*Math.sin(theta));
-            trackedSite = {normal,x:atlasX,y:atlasY};
+            trackedSite = {normal:selectedNormal(),x:atlasX,y:atlasY};
             atlasOpen.textContent = 'Tracking site · Map';
             controls.autoRotate = false;
             followSite();
@@ -2361,6 +2414,7 @@
 
             controls.update();
             renderer.render(scene, camera);
+            if (atlasDialog.open && performance.now()>=nextSunUpdate) updateSun();
 
             // Update floating labels every few frames for performance
             if (typeof updateLabels === 'function' && Math.random() < 0.1) {
