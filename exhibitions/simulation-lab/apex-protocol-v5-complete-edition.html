@@ -1370,6 +1370,8 @@
                         <div id="lab-alignment">
                             <label>Saved start (s) <input id="lab-offset" type="number" min="0" step="0.01" value="0"></label>
                             <div id="lab-gap"></div>
+                            <button type="button" id="lab-nearest" hidden>Closest pass</button>
+                            <button type="button" id="lab-furthest" hidden>Largest gap</button>
                         </div>
                     </div>
                     <button type="button" id="lab-in">Set start</button>
@@ -8138,7 +8140,57 @@
             document.getElementById('lab-alignment').hidden=!compareRoute.checked;
             drawDeck(null);
         };
-        offset.oninput=()=>drawDeck(null);
+        offset.oninput=()=>{refreshGaps();drawDeck(null)};
+        function routeGaps(file,saved,shift){
+            const duration=Math.min(file.at(-1).t-file[0].t,saved.at(-1).t-saved[0].t-shift);
+            if(!Number.isFinite(duration)||duration<0||shift<0)return null;
+            let nearest=null,furthest=null;
+            const start=file[0].t,base=saved[0].t+shift;
+            const knots=[0,duration];
+            for(const [frames,origin] of [[file,start],[saved,base]]){
+                for(const {t} of frames)if(t>origin&&t-origin<duration)knots.push(t-origin);
+            }
+            knots.sort((a,b)=>a-b);
+            const delta=t=>{
+                const other=sampleRoute(saved,base+t);
+                return sampleRoute(file,start+t).map((v,i)=>v-other[i]);
+            };
+            // Between successive samples the relative path is a line. Its closest
+            // approach can fall between frames; its farthest point is an endpoint.
+            let lastTick=-1;
+            function test(t){
+                for(const tick of [Math.floor(t*100),Math.ceil(t*100)]){
+                    if(tick<=lastTick||tick/100>duration)continue;
+                    lastTick=tick;
+                    const time=tick/100,gap=Math.hypot(...delta(time));
+                    if(!nearest||gap<nearest.gap-1e-9)nearest={time,gap};
+                    if(!furthest||gap>furthest.gap+1e-9)furthest={time,gap};
+                }
+            }
+            let a=delta(0);
+            test(0);
+            for(let i=1;i<knots.length;i++){
+                const t=knots[i],b=delta(t),v=b.map((x,j)=>x-a[j]);
+                const dot=p=>p.reduce((sum,x,j)=>sum+x*v[j],0);
+                const f=-dot(a)/dot(v);
+                if(f>0&&f<1)test(knots[i-1]+(t-knots[i-1])*f);
+                test(t);
+                a=b;
+            }
+            return {nearest,furthest};
+        }
+        function refreshGaps(){
+            const gaps=previewName==='File'&&previewRoute.length&&savedRoute.length?
+                routeGaps(previewRoute,savedRoute,offset.valueAsNumber):null;
+            for(const [key,label] of [['nearest','Closest pass'],['furthest','Largest gap']]){
+                const button=document.getElementById('lab-'+key);
+                button.hidden=!gaps;
+                if(!gaps)continue;
+                const {time,gap}=gaps[key];
+                button.textContent=`${label} · ${gap.toFixed(1)}m at ${time.toFixed(2)}s`;
+                button.onclick=()=>{stopRoute();scrub.value=time;drawDeck(null)};
+            }
+        }
         function refreshRoute(){
             const practiceRoute=mapToggle.checked || voteToggle.checked;
             const saved=readLab(practiceRoute?'stormline_practice_route':'stormline_route');
@@ -8163,6 +8215,7 @@
             if(name==='File'){
                 offset.max=savedRoute.length?savedRoute.at(-1).t-savedRoute[0].t:'';
                 offset.value=Number.isFinite(start)&&start>=0?start:0;
+                refreshGaps();
             }
             document.getElementById('lab-local-route').hidden=name!=='File';
             document.getElementById('lab-guest').hidden=name!=='File';
@@ -8180,8 +8233,14 @@
             }
         }
         function sampleRoute(frames,t){
-            const i=frames.findIndex(frame=>frame.t>=t);
-            const b=frames[i] || frames.at(-1);
+            let i=0,end=frames.length;
+            while(i<end){
+                const mid=(i+end)>>>1;
+                if(frames[mid].t<t)i=mid+1;
+                else end=mid;
+            }
+            if(i===frames.length)return frames.at(-1).p;
+            const b=frames[i];
             if(i<=0 || b.t===t)return b.p;
             const a=frames[i-1];
             return a.p.map((v,j)=>v+(b.p[j]-v)*(t-a.t)/(b.t-a.t));
