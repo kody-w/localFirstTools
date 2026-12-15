@@ -392,6 +392,9 @@
         #sky-break::backdrop { background:#020717b8 }
         #hud.time-trial :is(#inventory,#ammoDisplay,#healthBar,#shieldBar,#playerCount,#killCount) { display:none }
         #sky-progress { margin:14px 0; color:#a4fff3; white-space:pre-line }
+        #twin-times:not([hidden]) { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; margin-bottom:12px }
+        #twin-times button { font:600 12px/1.5 system-ui; padding:6px 0; white-space:pre-line }
+        #twin-times #next-twin { background:#a4fff3; color:#0b1426 }
         #lap-sectors table { width:100%; font:14px/1.55 monospace; text-align:right }
         #lap-sectors th:first-child { text-align:left }
         #lap-sectors p { margin:12px 0; font-size:14px }
@@ -482,6 +485,7 @@
             <dialog id="sky-break" aria-labelledby="pause-title">
                 <h2 id="pause-title">Flight paused</h2>
                 <p id="sky-progress"></p>
+                <nav id="twin-times" aria-label="Race a stage against your session best" hidden></nav>
                 <div id="lap-sectors" hidden>
                     <table aria-label="Sector times">
                         <thead><tr><th>To</th><th>Leg</th><th id="lap-reference">Elapsed</th></tr></thead>
@@ -804,6 +808,42 @@
         let gate, target = 0, started = null, best = Infinity, finish = '', nextChart = 0;
         let recordLap = null, lap = null, comparison = '', ghostIndex = 0, lapInterval=.1;
         let rival=null, pendingRival=null;
+        const twinStages=[
+            {name:'Switchback',code:'ac1-12-c9f9fc9c9fcf'},
+            {name:'Airlock',code:'ac1-12-ca8a8a86g6gagagfcf'},
+            {name:'Crosswind',code:'ac1-12-c8gccg8cc8c5ibch6bc5'}
+        ];
+        const twinTimes=document.getElementById('twin-times');
+        function selectLayout(code){
+            courseCode=code.toLowerCase();
+            guestCircuit=route=apexCircuit(courseCode);
+            chartRadius=Math.max(42,...route.flat().map(Math.abs));
+            recordLap=twinStages.find(stage=>stage.code===courseCode)?.lap??null;
+            best=recordLap?.time??Infinity;
+            rival=null;
+        }
+        function showTwinResult(){
+            const index=twinStages.findIndex(stage=>stage.code===courseCode);
+            if(index<0)return;
+            twinStages[index].lap=recordLap;
+            const done=twinStages.filter(stage=>stage.lap);
+            const total=done.reduce((sum,stage)=>sum+stage.lap.time,0);
+            document.getElementById('pause-title').textContent=`Twin Circuit · ${twinStages[index].name}`;
+            document.getElementById('sky-progress').textContent+=`\nSession bests · ${done.length}/3 · ${total.toFixed(2)}s combined`;
+            twinTimes.hidden=false;
+            twinTimes.replaceChildren(...twinStages.map((stage,i)=>{
+                const button=document.createElement('button');
+                const next=i===(index+1)%twinStages.length;
+                if(next)button.id='next-twin';
+                const time=stage.lap?`${stage.lap.time.toFixed(2)}s`:'—';
+                button.textContent=`${stage.name}\n${time}\n${next?'Next →':i===index?'Retry':'Race'}`;
+                button.onclick=()=>{
+                    if(i!==index)selectLayout(stage.code);
+                    restartLap();
+                };
+                return button;
+            }));
+        }
         function validLap(replay,splitCount=5){
             return Number.isFinite(replay?.time) && replay.time>0 && Array.isArray(replay.splits) &&
                 replay.splits.length === splitCount &&
@@ -960,6 +1000,7 @@
                             localStorage.setItem(lapKey + ':replay', JSON.stringify(recordLap));
                         } catch { addChatMessage('Sky Circuit', 'Could not store the full replay.'); }
                     }
+                    if(guestCircuit)showTwinResult();
                     started = null;
                 } else {
                     const seconds = (crossed-started)/1000;
@@ -987,7 +1028,9 @@
                 lap.points.push([elapsed,+x.toFixed(2),+z.toFixed(2),+player.position.y.toFixed(2)]);
             }
             const distance = Math.round(Math.hypot(x-gate.position.x,z-gate.position.z));
-            const record = rival ? `Rival ${rival.time.toFixed(2)}s` : best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` : 'Enter the gold ring';
+            const stage=twinStages.find(item=>item.code===courseCode);
+            const record = rival ? `Rival ${rival.time.toFixed(2)}s` : best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` :
+                stage?`${stage.name} · Enter gold`:'Enter the gold ring';
             const bearing = guideToGate(x,z);
             split.textContent = started === null ? `${guestCircuit?'Apex Circuit':'Sky Circuit'} · ${bearing}${distance}m\n${finish || record}` :
                 `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${bearing}${distance}m\n${elapsed.toFixed(2)}s${comparison}`;
@@ -1601,13 +1644,7 @@
                 document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB.';
                 return;
             }
-            if(data.format==='sky-layout-v1'){
-                courseCode=data.course;
-                guestCircuit=route=apexCircuit(courseCode);
-                chartRadius=Math.max(42,...route.flat().map(Math.abs));
-                best=Infinity;
-                recordLap=null;
-            }
+            if(data.format==='sky-layout-v1')selectLayout(data.course);
             rival=data;
             startGame(data.format==='cloud-run-v1'?'flight':'trial',true);
             pauseSky();
@@ -1657,7 +1694,7 @@
             const data=await readGhost(file);
             if(read!==lapRead || !skyBreak.open)return;
             const format=islandFlight?'cloud-run-v1':guestCircuit?'sky-layout-v1':'sky-circuit-v1';
-            if(data?.format!==format || (guestCircuit&&data.course!==courseCode)){
+            if(data?.format!==format || (guestCircuit&&data.course.toLowerCase()!==courseCode)){
                 lapNote.textContent=guestCircuit?'Choose a ghost for this Apex layout under 256 KB. No change made.':
                     `Choose a complete ${islandFlight?'Cloud Run':'Sky Circuit'} ghost under 256 KB. No change made.`;
                 return;
@@ -2187,6 +2224,7 @@
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
+            twinTimes.hidden=true;
             document.getElementById('lap-files').hidden=!timeTrial||!!drill;
             updateLapActions();
             document.getElementById('clear-rival').hidden=!rival;
