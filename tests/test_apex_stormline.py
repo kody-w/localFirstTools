@@ -194,7 +194,7 @@ require('node:vm').runInThisContext(`
   for(const hz of [10,24,60,144])for(const modifier of [-1,0,1,2]){
     const position={y:1.8,z:0,addScaledVector(v,dt){this.y+=(v.y||0)*dt;this.z+=v.z*dt}};
     const state={input:{jump:true,boost:true},player:{position,isGrounded:true,velocity:{y:0,z:0}}};
-    let cooldown=0,boostTime=0,jumpHeld=false,elapsed=0;
+    let cooldown=0,boostTime=0,jumpHeld=false,jumpBuffer=0,elapsed=0;
     function advance(deltaTime){${move}}
     for(const end of [.35,3.09]){
       while(end-elapsed>1e-9){
@@ -210,6 +210,20 @@ require('node:vm').runInThisContext(`
     assert.equal(position.y,1.8);
     assert(Math.abs(position.z+(modifier===1?21.42:9.18))<1e-8);
     assert(Math.abs(cooldown-(modifier===1?.91:2.91))<1e-8);
+    state.input.jump=state.input.boost=false;
+    const v=modifier===2?12:8.4,g=modifier===0?10:23;
+    for(const lead of [.09,.14]){
+      position.y=1.8+4*lead+.5*g*lead**2;
+      state.player.velocity.y=-4;
+      state.player.isGrounded=false;
+      jumpBuffer=.12;
+      for(let t=0;t<.2-1e-9;t+=1/hz)advance(Math.min(.2-t,1/hz));
+      const dt=.2-lead;
+      const target=lead<.12?1.8+v*dt-.5*g*dt**2:1.8;
+      assert(Math.abs(position.y-target)<1e-8);
+      assert.equal(state.player.isGrounded,lead>.12);
+      assert.equal(jumpBuffer,0);
+    }
   }
 `);
 """], input=PAGE.read_text(), text=True, check=True)

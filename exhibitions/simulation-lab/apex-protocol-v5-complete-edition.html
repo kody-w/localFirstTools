@@ -3715,6 +3715,7 @@
         const relay = new THREE.Group();
         const orbital = new THREE.Group();
         let hold = 0, boostTime = 0, cooldown = 0, jumpHeld = false;
+        let jumpBuffer=0;
         const boost = new THREE.Vector3();
         const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -6206,12 +6207,15 @@
             state.player.velocity.z = moveVec.z;
 
             const jump=state.input.jump || (keys.Space && !state.scopeLevel);
-            if(jump && !jumpHeld && state.player.isGrounded){
+            if(jump&&!jumpHeld)jumpBuffer=.12;
+            if(jumpBuffer>0&&state.player.isGrounded){
+                jumpBuffer=0;
                 state.player.velocity.y=modifier===2?12:8.4;
                 state.player.isGrounded=false;
             }
             jumpHeld=jump;
             const gravity=modifier===0?10:23;
+            const height=state.player.position.y-1.8,vy=state.player.velocity.y;
             state.player.position.addScaledVector(state.player.velocity, deltaTime);
             state.player.position.y-=.5*gravity*deltaTime*deltaTime;
             state.player.velocity.y-=gravity*deltaTime;
@@ -6219,7 +6223,19 @@
                 state.player.position.y=1.8;
                 state.player.velocity.y=0;
                 state.player.isGrounded=true;
+                if(jumpBuffer>0){
+                    // Start a buffered jump at impact, not at the next rendered frame.
+                    const impact=(vy+Math.sqrt(vy*vy+2*gravity*Math.max(0,height)))/gravity;
+                    if(impact<=jumpBuffer+1e-9){
+                        const dt=Math.max(0,deltaTime-impact),speed=modifier===2?12:8.4;
+                        state.player.position.y+=speed*dt-.5*gravity*dt*dt;
+                        state.player.velocity.y=speed-gravity*dt;
+                        state.player.isGrounded=false;
+                    }
+                    jumpBuffer=0;
+                }
             }
+            jumpBuffer=Math.max(0,jumpBuffer-deltaTime);
             // A held boost can restart partway through the frame, not at its beginning.
             const delay=cooldown;
             let boostStep=deltaTime;
@@ -6620,6 +6636,7 @@
         // Keyboard events
         document.addEventListener('keydown', (e) => {
             if (lab.open || e.target.closest?.('#sprint-result')) return;
+            if(e.code==='Space'&&!e.repeat&&state.current===GameState.PLAYING&&!state.scopeLevel)jumpBuffer=.12;
             keys[e.code] = true;
             lastKeyboardTime = performance.now();
 
@@ -6799,15 +6816,19 @@
                 const btn = document.getElementById(id);
                 btn.addEventListener('touchstart', (e) => {
                     e.preventDefault();
+                    if(action==='jump'&&state.current===GameState.PLAYING)jumpBuffer=.12;
                     state.input[action] = true;
                     lastTouchTime = performance.now();
                     btn.style.backgroundColor = 'rgba(0, 255, 255, 0.3)';
                 });
-                btn.addEventListener('touchend', (e) => {
+                const release = e => {
                     e.preventDefault();
                     state.input[action] = false;
+                    if(e.type==='touchcancel'&&action==='jump')jumpBuffer=0;
                     btn.style.backgroundColor = '';
-                });
+                };
+                btn.addEventListener('touchend',release);
+                btn.addEventListener('touchcancel',release);
             };
 
             bindButton('btn-fire', 'fire');
@@ -9698,6 +9719,7 @@
             state.player.isGrounded=true;
             boostTime=cooldown=state.screenShake=0;
             jumpHeld=true;
+            jumpBuffer=0;
             state.isReloading=false;
             descope();
             state.player.rotation = { x: 0, y: 0 };
@@ -9901,6 +9923,7 @@
         }
 
         function pauseGame() {
+            jumpBuffer=0;
             state.current = GameState.PAUSED;
             state.input.backHeld=state.input.back;
             document.getElementById('pause-screen').classList.remove('hidden');
