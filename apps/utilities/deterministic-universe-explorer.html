@@ -84,7 +84,7 @@
         #trail-distance { color:#90ffff }
         #survey-status { color:#ffadf4; white-space:pre-line }
         #survey-toggle { pointer-events:auto; width:auto }
-        #survey-walk { pointer-events:auto; width:100%; padding:7px 2px; margin:4px 0; font:12px monospace }
+        #survey-walk,#survey-camera { pointer-events:auto; width:100%; padding:7px 2px; margin:4px 0; font:12px monospace; letter-spacing:0 }
         #suit-preview:not([hidden]) { position:fixed; top:14px; right:12px; width:min(210px,calc(100vw - 202px)); box-sizing:border-box; padding:8px; background:#001625ed; border:1px solid #71ffff; color:white; font-size:12px; pointer-events:auto }
         @media(max-width:350px) { #suit-preview .button-row { flex-direction:column; gap:0 } }
         #suit-preview button { padding:6px 2px; font-size:11px; letter-spacing:0 }
@@ -201,6 +201,7 @@
             <div id="trail-distance"></div>
             <div id="survey-status"></div>
             <button id="survey-walk" hidden>Walk survey</button>
+            <button id="survey-camera" hidden aria-pressed="false">Follow route</button>
             <canvas id="leg-profile" width="320" height="136" hidden></canvas>
         </div>
         <span id="ground-coords"></span>
@@ -330,11 +331,19 @@
         const walk = new THREE.Vector2();
         let walkPointer = null, switchView = false;
         const surveyWalk=document.getElementById('survey-walk');
+        const surveyCamera=document.getElementById('survey-camera');
+        function trackSurvey(active){
+            surveyCamera.setAttribute('aria-pressed',String(active));
+            surveyCamera.textContent=active?'Free camera':'Follow route';
+        }
+        surveyCamera.onclick=()=>trackSurvey(surveyCamera.getAttribute('aria-pressed')!=='true');
         let walkGoal=null,trailInverse=null,guidedSurvey=false;
         function cancelGoal(){
             if(!walkGoal)return;
             walkGoal=null;
             guidedSurvey=false;
+            surveyCamera.hidden=true;
+            trackSurvey(false);
             surveyWalk.textContent='Walk survey';
             surveyWalk.hidden=!surveyMarker.visible;
             STATE.playerMomentum.vx=STATE.playerMomentum.vz=0;
@@ -404,6 +413,7 @@
         container.appendChild(renderer.domElement);
 
         const controls = new OrbitControls(camera, renderer.domElement);
+        controls.addEventListener('start',()=>{if(guidedSurvey)trackSurvey(false)});
         controls.enableDamping = true;
         controls.dampingFactor = 0.05;
         controls.maxDistance = 2000;
@@ -1379,6 +1389,8 @@
             if(guidedSurvey)return cancelGoal();
             if(!surveyMarker.visible||STATE.transitioning||walkPointer!==null)return;
             guidedSurvey=true;
+            surveyCamera.hidden=false;
+            trackSurvey(!stillRelay.matches);
             walkGoal=surveySites[siteIndex];
             nextTrailDraw=0;
         };
@@ -1937,6 +1949,7 @@
             }
             const zoom = (gp.buttons[7]?.value || 0) - (gp.buttons[6]?.value || 0);
             if (rx || ry || zoom) {
+                if(guidedSurvey)trackSurvey(false);
                 const offset = camera.position.clone().sub(controls.target);
                 const sph = new THREE.Spherical().setFromVector3(offset);
                 sph.theta -= rx * dt * 2.2;
@@ -1956,6 +1969,29 @@
             pad.prev = down;
         }
 
+        const followOffset=new THREE.Spherical();
+        function followSurvey(dt){
+            const {x,z}=STATE.player.position;
+            if(Math.hypot(x-walkGoal.x,z-walkGoal.z)<.5)return;
+            followOffset.setFromVector3(camera.position.sub(controls.target));
+            const turn=Math.atan2(x-walkGoal.x,z-walkGoal.z)-followOffset.theta;
+            const blend=1-Math.exp(-5*dt);
+            followOffset.theta+=Math.atan2(Math.sin(turn),Math.cos(turn))*blend;
+            const first=STATE.cameraMode==='FIRST_PERSON';
+            let pitch=first?.12:.5;
+            // Raise the trailing camera just enough to see over terrain behind the pilot.
+            if(!first){
+                for(let d=1;d<=10;d++){
+                    const px=THREE.MathUtils.clamp(x+d*Math.sin(followOffset.theta),-9999,9999);
+                    const pz=THREE.MathUtils.clamp(z+d*Math.cos(followOffset.theta),-9999,9999);
+                    const ground=STATE.surfaceHeightFn(px,pz);
+                    pitch=Math.max(pitch,Math.atan2(ground+.5-controls.target.y,d));
+                }
+            }
+            followOffset.phi+=(Math.PI/2-pitch-followOffset.phi)*blend;
+            followOffset.radius=first?.1:11;
+            camera.position.setFromSpherical(followOffset).add(controls.target);
+        }
         function animate() {
             requestAnimationFrame(animate);
             
@@ -2061,6 +2097,7 @@
                 controls.target.copy(pilot.position);
                 if(STATE.cameraMode==='FIRST_PERSON')controls.target.y+=.6;
                 camera.position.add(controls.target);
+                if(guidedSurvey&&surveyCamera.getAttribute('aria-pressed')==='true')followSurvey(dt);
                 
                 controls.update();
                 if(!stillRelay.matches)landingRelay.dish.rotation.y+=dt*.45;
