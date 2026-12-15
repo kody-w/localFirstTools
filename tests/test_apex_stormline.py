@@ -149,7 +149,8 @@ const html = require('node:fs').readFileSync(0, 'utf8');
 const section = (start,end) => html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
 const state = {wave:2,score:0,enemies:[],player:{position:{x:0,z:0},shields:5,maxShields:120}};
 let upgrades=0, hold=0, cooldown=1;
-const relay={visible:true,position:{x:0,z:0},children:[null,{position:{}}]};
+const progress=[];
+const relay={visible:true,position:{x:0,z:0},children:[null,{position:{}}],setProgress:n=>progress.push(n)};
 const reducedMotion=true, document={getElementById:()=>({style:{}})};
 const updateHealth=()=>{}, updateScore=()=>{}, showUpgradeScreen=()=>upgrades++;
 require('node:vm').runInThisContext(
@@ -173,6 +174,7 @@ require('node:vm').runInThisContext(
   updateRelay(2);
   updateRelay(3);
   assert.equal(state.score,500);
+  assert.deepEqual(progress,[4,0,2,6]);
   assert.equal(state.player.shields,120);
   assert.equal(cooldown,0);
 `);
