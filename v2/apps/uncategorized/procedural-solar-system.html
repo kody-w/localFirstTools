@@ -58,6 +58,7 @@
         #totality-map { position:static; display:block; width:min(100%,640px); height:auto; margin:10px auto;
             cursor:crosshair; pointer-events:auto; touch-action:manipulation }
         #totality-info { display:block; color:#bee2f3 }
+        #shadow-track { position:static; display:block; width:min(100%,640px); height:auto; margin:8px auto; cursor:crosshair; touch-action:none }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -1019,6 +1020,8 @@
             <div id="totality-survey" hidden>
                 <canvas id="totality-map" width="256" height="128" tabindex="0" aria-label="Totality duration. Tap or use arrows to inspect a site."></canvas>
                 <output id="totality-info"></output>
+                <canvas id="shadow-track" width="640" height="124" tabindex="0" role="slider" aria-label="Chase totality at the highest sun. Drag or use arrow keys."></canvas>
+                <button id="shadow-peak" class="secondary">Jump to peak coverage</button>
                 <button id="totality-longest" class="secondary">Longest sampled totality</button>
             </div>
             <canvas id="eclipse-disc" width="400" height="240" hidden aria-label="Apparent stellar disc behind the parent planet"></canvas>
@@ -2097,7 +2100,7 @@
         const totalitySurvey=document.getElementById('totality-survey');
         const totalityMap=document.getElementById('totality-map');
         const totalityInfo=document.getElementById('totality-info');
-        function showTotalitySurvey(counts,first,last,peak){
+        function showTotalitySurvey(counts,first,last,peak,track){
             const step=Number(forecast.step);
             const c=totalityMap.getContext('2d');
             const image=c.createImageData(256,128);
@@ -2112,14 +2115,37 @@
                 const t=counts[i]/max;
                 image.data.set(t?[75+180*t,36+192*t,174-60*t,255]:[9,24,45,255],4*i);
             }
-            function select(px,py,move=true){
+            const graph=document.getElementById('shadow-track'),g=graph.getContext('2d');
+            const final=track.length-1;
+            const xpos=i=>final?12+i*616/final:320;
+            let cursor=Math.round(peak.offset/step)-first;
+            graph.setAttribute('aria-valuemin','0');
+            graph.setAttribute('aria-valuemax',final);
+            function plot(index){
+                cursor=index;
+                const sample=track[index];
+                const label=`+${sample.offset.toFixed(2)} Myr   /   ${(100*sample.area).toFixed(2)}% in totality`;
+                graph.setAttribute('aria-valuenow',index);
+                graph.setAttribute('aria-valuetext',label);
+                g.fillStyle='#09182d';g.fillRect(0,0,640,124);
+                g.beginPath();g.moveTo(12,110);
+                track.forEach((v,i)=>g.lineTo(xpos(i),110-68*v.area/peak.area));
+                g.lineTo(628,110);g.closePath();
+                g.fillStyle='#443779';g.fill();
+                g.strokeStyle='#b695ff';g.lineWidth=2;g.stroke();
+                g.fillStyle='#78eed3';g.fillRect(xpos(index)-1,36,2,78);
+                g.beginPath();g.arc(xpos(index),110-68*sample.area/peak.area,5,0,Math.PI*2);g.fill();
+                g.font='bold 21px monospace';g.fillText('DRAG TO CHASE  /  '+label,12,25,616);
+            }
+            function select(px,py,move=true,at=null){
                 x=(px+256)%256;
                 y=Math.max(0,Math.min(127,py));
                 const count=counts[y*256+x];
                 if(move){
                     const normal=surfaceNormal((x+.5)/256,(y+.5)/128);
                     let nearest=peak.offset,gap=Infinity;
-                    if(count)for(let i=first;i<=last;i++){
+                    if(at!==null)nearest=track[at].offset;
+                    else if(count)for(let i=first;i<=last;i++){
                         const offset=i*step,delta=Math.abs(offset-peak.offset);
                         if(delta<gap&&eclipseAt(offset*60,normal)?.type==='Total'){
                             gap=delta;
@@ -2128,8 +2154,11 @@
                     }
                     setForecast(nearest);
                     inspectSurface(x,y);
+                    plot(Math.round(nearest/step)-first);
                 }
                 c.putImageData(image,0,0);
+                c.fillStyle='#78eed3';
+                for(const {site} of track)c.fillRect(site.x,site.y,1,1);
                 c.beginPath();c.arc(x+.5,y+.5,3,0,Math.PI*2);
                 c.lineWidth=2;c.strokeStyle='#061121';c.stroke();
                 c.lineWidth=1;c.strokeStyle='#fff';c.stroke();
@@ -2138,6 +2167,27 @@
                     ` · ${(step*1e6).toLocaleString()}-year samples`;
             }
             totalitySurvey.hidden=false;
+            function chase(index){
+                const i=Math.max(0,Math.min(final,index));
+                select(track[i].site.x,track[i].site.y,true,i);
+            }
+            function scrub(e){
+                const rect=graph.getBoundingClientRect();
+                chase(Math.round(((e.clientX-rect.left)*640/rect.width-12)*final/616));
+            }
+            graph.onpointerdown=e=>{
+                graph.setPointerCapture(e.pointerId);
+                scrub(e);
+            };
+            graph.onpointermove=e=>{if(graph.hasPointerCapture(e.pointerId))scrub(e)};
+            graph.onkeydown=e=>{
+                const index={ArrowLeft:cursor-1,ArrowDown:cursor-1,ArrowRight:cursor+1,ArrowUp:cursor+1,Home:0,End:final}[e.key];
+                if(index===undefined)return;
+                e.preventDefault();
+                chase(index);
+            };
+            document.getElementById('shadow-peak').onclick=()=>chase(Math.round(peak.offset/step)-first);
+            plot(cursor);
             totalityMap.onclick=e=>{
                 const rect=totalityMap.getBoundingClientRect();
                 select(Math.floor((e.clientX-rect.left)*256/rect.width),Math.floor((e.clientY-rect.top)*128/rect.height));
@@ -2162,7 +2212,7 @@
             if(totalityFrame!==null)return cancelTotalitySearch();
             stopForecast();
             const step=Number(forecast.step);
-            const counts=new Uint16Array(256*128);
+            const counts=new Uint16Array(256*128),track=[];
             let i=Math.round(forecast.valueAsNumber/step),skip=scanShadow(i*step).hasTotal,peak=null,first=null;
             globalTotality.textContent='Cancel search';
             function search(){
@@ -2172,9 +2222,11 @@
                     if(!event.hasTotal){
                         skip=false;
                         if(peak)break;
-                    }else if(!skip&&(!peak||event.area>peak.area)){
+                    }else if(!skip){
                         first??=i;
-                        peak={...event,offset};
+                        const sample={...event,offset};
+                        track.push(sample);
+                        if(!peak||event.area>peak.area)peak=sample;
                     }
                     if(performance.now()>=until){
                         forecastEvent.textContent=`Scanning moon · +${offset.toFixed(2)} Myr`;
@@ -2190,7 +2242,7 @@
                 setForecast(peak.offset);
                 inspectSurface(peak.site.x,peak.site.y);
                 if(!nightVisible&&horizon.hidden)atlasLight.click();
-                showTotalitySurvey(counts,first,i-1,peak);
+                showTotalitySurvey(counts,first,i-1,peak,track);
                 forecastEvent.textContent=`Totality · +${peak.offset.toFixed(2)} Myr · ~${(peak.area*100).toFixed(2)}% of the moon at peak coverage`;
             }
             totalityFrame=requestAnimationFrame(search);
