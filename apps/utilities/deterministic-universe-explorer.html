@@ -76,6 +76,7 @@
             background:#001421d9; border:1px solid #68ffff66; border-radius:14px;
             text-align:center; font:12px/1.5 monospace; color:#ffcf77; padding:6px }
         #trail canvas { display:block; width:100% }
+        #trail-map { pointer-events:auto; cursor:crosshair; touch-action:manipulation }
         #trail #leg-profile[hidden] { display:none }
         @media(max-height:520px) {
             #trail #leg-profile { position:absolute; left:calc(100% + 8px); top:0; width:144px; background:#001421d9; border-radius:8px }
@@ -194,7 +195,7 @@
     
     <div id="instructions" style="display:none; position:absolute; bottom:20px; width:100%; text-align:center; color:#fff; text-shadow:0 0 5px #000; pointer-events:none;">
         <div id="trail">
-            <canvas id="trail-map" width="320" height="320" aria-label="Trail, facing up. Gold marks the landing site."></canvas>
+            <canvas id="trail-map" width="320" height="320" tabindex="0" role="button" title="Tap to walk. Enter: next station or home. Escape: stop." aria-label="Trail, facing up. Gold marks the landing site."></canvas>
             <div id="trail-home"></div>
             <div id="trail-distance"></div>
             <div id="survey-status"></div>
@@ -326,7 +327,15 @@
         const groundView = document.getElementById('ground-view');
         const walk = new THREE.Vector2();
         let walkPointer = null, switchView = false;
+        let walkGoal=null,trailInverse=null;
+        function cancelGoal(){
+            if(!walkGoal)return;
+            walkGoal=null;
+            STATE.playerMomentum.vx=STATE.playerMomentum.vz=0;
+            nextTrailDraw=0;
+        }
         function stopWalk() {
+            cancelGoal();
             walkPointer = null;
             walk.set(0,0);
             walkPad.firstElementChild.style.transform = '';
@@ -341,6 +350,7 @@
         }
         walkPad.onpointerdown = e=>{
             if (walkPointer!==null) return;
+            cancelGoal();
             walkPointer = e.pointerId;
             walkPad.setPointerCapture(walkPointer);
             steerWalk(e);
@@ -398,6 +408,8 @@
         // Exit surface view on escape
         document.addEventListener('keydown', (e) => {
             if (e.code === 'Escape' && STATE.view === 'SURFACE') {
+                if(e.repeat)return;
+                if(walkGoal)return cancelGoal();
                 document.getElementById('ui').style.display = 'block';
                 document.getElementById('breadcrumbs').style.display = 'flex';
                 document.getElementById('instructions').style.display = 'none';
@@ -1321,6 +1333,28 @@
             new THREE.MeshBasicMaterial({color:0xff8eef,transparent:true,opacity:.78,depthWrite:false}));
         surveyMarker.add(signal);
         let surveySites=[], siteIndex=0;
+        trailMap.canvas.onclick=event=>{
+            if(!trailInverse||STATE.view!=='SURFACE'||STATE.transitioning||walkPointer!==null)return;
+            const box=trailMap.canvas.getBoundingClientRect();
+            const u=(event.clientX-box.left)*320/box.width,v=(event.clientY-box.top)*320/box.height;
+            const radius=Math.hypot(u-160,v-160);
+            if(radius>144)return;
+            if(radius<18)return cancelGoal();
+            const point=new DOMPoint(u,v).matrixTransform(trailInverse);
+            let snap=18*Math.hypot(trailInverse.a,trailInverse.b),nearby;
+            for(const site of [landing,...surveySites]){
+                const distance=Math.hypot(site.x-point.x,site.z-point.y);
+                if(distance<snap){snap=distance;nearby=site}
+            }
+            walkGoal=nearby||{x:THREE.MathUtils.clamp(point.x,-9999,9999),z:THREE.MathUtils.clamp(point.y,-9999,9999)};
+            nextTrailDraw=0;
+        };
+        trailMap.canvas.onkeydown=event=>{
+            if(!['Enter',' '].includes(event.key)||event.repeat||STATE.transitioning)return;
+            event.preventDefault();
+            if(walkGoal)cancelGoal();
+            else walkGoal=surveySites[siteIndex]||landing;
+        };
         const stations=new THREE.Group();
         stations.name='Survey stations';
         const tripods=new THREE.InstancedMesh(new THREE.BoxGeometry(),
@@ -1377,6 +1411,8 @@
         }
         const surveyCard=document.getElementById('survey-card');
         function resetSurvey(){
+            cancelGoal();
+            trailInverse=null;
             surveyTerrain=null;
             trailMap.canvas.setAttribute('aria-label','Trail, facing up. Gold marks the landing site.');
             profile.canvas.hidden=true;
@@ -1574,7 +1610,9 @@
             const distance=Math.hypot(dx,dz);
             const heading=(dx,dz)=>['↑','↗','→','↘','↓','↙','←','↖'][(Math.round((yaw-Math.atan2(dx,dz))*4/Math.PI)+8)%8];
             document.getElementById('trail-home').textContent=distance<2?'At landing site':`${heading(dx,dz)} Landing ${Math.round(distance)}m`;
-            document.getElementById('trail-distance').textContent=`${Math.round(walked)}m walked`;
+            document.getElementById('trail-distance').textContent=walkGoal?
+                `Walking ${Math.round(Math.hypot(walkGoal.x-x,walkGoal.z-z))}m · tap centre to stop`:
+                `${Math.round(walked)}m walked${surveyTerrain?' · tap map to walk':''}`;
             const c=trailMap;
             c.clearRect(0,0,320,320);
             c.save();
@@ -1589,6 +1627,7 @@
             const target=surveyMarker.visible?surveySites[siteIndex]:null;
             const range=target?Math.hypot(target.x-x,target.z-z):0;
             const scale=132/Math.max(40,distance,range,...surveySites.map(site=>Math.hypot(site.x-x,site.z-z)));
+            trailInverse=c.getTransform().translate(x*scale,z*scale).scale(-scale,-scale).inverse();
             if(surveyTerrain){
                 const cx=(landing.x+surveySites[1].x)/2,cz=(landing.z+surveySites[1].z)/2;
                 c.save();
@@ -1620,6 +1659,12 @@
                 surveyStatus.textContent=`${siteIndex===3?'Return home':`Site ${siteIndex+1}/3`}\n${arrow} ${Math.round(range)}m`;
                 c.strokeStyle='#ff8eef';
                 c.beginPath();c.arc((x-target.x)*scale,(z-target.z)*scale,Math.max(12,14*scale),0,2*Math.PI);c.stroke();
+            }
+            if(walkGoal){
+                const gx=(x-walkGoal.x)*scale,gz=(z-walkGoal.z)*scale;
+                c.beginPath();c.moveTo(0,0);c.lineTo(gx,gz);
+                c.setLineDash([7,5]);c.strokeStyle='white';c.lineWidth=3;c.stroke();c.setLineDash([]);
+                c.beginPath();c.arc(gx,gz,9,0,2*Math.PI);c.stroke();
             }
             c.restore();
             c.beginPath();c.moveTo(0,-19);c.lineTo(13,13);c.lineTo(0,8);c.lineTo(-13,13);c.closePath();
@@ -1881,7 +1926,7 @@
                 if (!keys['v']) keys.vPressed = false;
 
                 // Movement
-                const speed = surveyMarker.visible ? 24 : 100;
+                let speed = surveyMarker.visible ? 24 : 100;
                 let inputX = walk.x;
                 let inputZ = walk.y;
                 
@@ -1902,6 +1947,19 @@
                 moveDir.addScaledVector(camDir, inputZ);
                 moveDir.addScaledVector(camRight, inputX);
                 moveDir.clampLength(0,1);
+                if(walkGoal&&(inputX||inputZ||STATE.transitioning))cancelGoal();
+                if(walkGoal){
+                    const {x,z}=STATE.player.position;
+                    moveDir.set(walkGoal.x-x,0,walkGoal.z-z);
+                    const remaining=moveDir.length();
+                    if(remaining<.25){
+                        cancelGoal();
+                        moveDir.set(0,0,0);
+                    }else{
+                        moveDir.normalize();
+                        speed=Math.min(24,Math.sqrt(2*STATE.playerMomentum.decel*remaining),remaining/Math.max(dt,.001));
+                    }
+                }
                 
                 // Apply momentum
                 const momentum = STATE.playerMomentum.update(moveDir.x, moveDir.z, speed, dt);
