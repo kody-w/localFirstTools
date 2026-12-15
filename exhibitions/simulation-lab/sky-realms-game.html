@@ -460,6 +460,7 @@
             <button class="menuButton" onclick="startGame('squad')">Squad Mode</button>
             <button class="menuButton" id="trial" onclick="startGame('trial')">Sky Circuit · Time trial</button>
             <button class="menuButton" id="island-flight" onclick="startGame('flight')">Cloud Run · Fly 5 islands</button>
+            <button class="menuButton" id="daily-flight" onclick="startGame('daily')">Daily Cloud Run · UTC</button>
             <button id="open-ghost" class="menuButton">Race ghost JSON</button>
             <input id="ghost-file" type="file" accept=".json,application/json" hidden>
             <p id="ghost-note" role="status"></p>
@@ -677,7 +678,7 @@
                 if (pressed[0]) {
                     if (options[index].id === 'customize') showCustomization();
                     else if(options[index].id==='open-ghost')options[index].click();
-                    else startGame(['solo','duo','squad','trial','flight'][index], true);
+                    else startGame(['solo','duo','squad','trial','flight','daily'][index], true);
                 }
                 return;
             }
@@ -782,9 +783,10 @@
                     startGame('trial',true);
                 } else if (location.hash.startsWith('#course=')) {
                     document.getElementById('controlHint').textContent='Invalid Apex course. Choose a standard game instead.';
-                } else if (location.hash==='#cloud-run') {
+                } else if (location.hash==='#cloud-run'||location.hash==='#daily-flight') {
+                    const daily=location.hash==='#daily-flight';
                     try { history.replaceState(null,'',location.pathname+location.search); } catch {}
-                    startGame('flight',true);
+                    startGame(daily?'daily':'flight',true);
                 } else if (location.hash.startsWith('#pilot-v1=')) {
                     const payload = location.hash.slice(10);
                     try { history.replaceState(null,'',location.pathname+location.search); } catch {}
@@ -1847,11 +1849,16 @@
         const ghostFile=document.getElementById('ghost-file');
         document.getElementById('open-ghost').onclick=()=>ghostFile.click();
         function completeGhost(data){
-            const flight=data?.format==='cloud-run-v1';
+            const daily=data?.format==='cloud-daily-v1';
+            if(daily&&(typeof data.day!=='string'||!/^\d{4}-\d\d-\d\d$/.test(data.day)||
+                !Number.isFinite(Date.parse(data.day))||new Date(data.day).toISOString().slice(0,10)!==data.day))return false;
+            const flight=daily||data?.format==='cloud-run-v1';
             const layout=data?.format==='sky-layout-v1'&&typeof data.course==='string'?apexCircuit(data.course):null;
             if(!flight&&!layout&&data?.format!=='sky-circuit-v1')return false;
             return validLap(data,layout?layout.length-1:5)&&data.points.length>=2&&data.points.at(-1)[0]===data.time&&
-                (!layout||data.points.every(([,x,z,y])=>y>=3&&y<=7))&&(!flight||validFlightPoints(data.points));
+                (!layout||data.points.every(([,x,z,y])=>y>=3&&y<=7))&&(!flight||validFlightPoints(data.points))&&
+                (!daily||dailyFlight(data.day).every(([x,,z],i)=>data.points.some(([t,px,pz])=>
+                    t===(data.splits[i]??data.time)&&Math.hypot(x-px,z-pz)<=9.001)));
         }
         async function readGhost(file,allowSeries=false){
             if(file.size>(allowSeries?768:256)*1024)return null;
@@ -1880,9 +1887,9 @@
             const data=twinRivals?twinRivals[0]:saved;
             if(data.format==='sky-layout-v1')selectLayout(data.course);
             rival=data;
-            startGame(data.format==='cloud-run-v1'?'flight':'trial',true);
+            startGame(data.format==='cloud-daily-v1'?'daily':data.format==='cloud-run-v1'?'flight':'trial',true);
             pauseSky();
-            document.getElementById('pause-title').textContent=guestCircuit?'Apex Circuit':islandFlight?'Cloud Run':'Sky Circuit';
+            document.getElementById('pause-title').textContent=guestCircuit?'Apex Circuit':flightDay?`Daily · ${flightDay}`:islandFlight?'Cloud Run':'Sky Circuit';
             document.getElementById('sky-progress').textContent=`Rival · ${data.time.toFixed(2)}s · ${data.splits.length+1} legs`;
             if(twinRivals){
                 document.getElementById('pause-title').textContent='Twin Circuit · Switchback';
@@ -1896,7 +1903,7 @@
             document.getElementById('apex-lap').disabled=!recordLap?.points.length;
         }
         function bestGhostJSON(){
-            if(islandFlight)return JSON.stringify({format:'cloud-run-v1',time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points:flightGhost});
+            if(islandFlight)return JSON.stringify({format:flightDay?'cloud-daily-v1':'cloud-run-v1',day:flightDay||undefined,time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points:flightGhost});
             const {time,splits,points}=recordLap;
             if(guestCircuit)return JSON.stringify({format:'sky-layout-v1',course:courseCode,time,splits,points});
             return JSON.stringify({format:'sky-circuit-v1',time,splits,points});
@@ -1927,7 +1934,7 @@
         };
         document.getElementById('export-lap').onclick=()=>{
             if(islandFlight?!flightGhost:!recordLap?.points.length)return;
-            const name=(islandFlight?'cloud-run-'+bestFlight.at(-1).toFixed(2):(guestCircuit?'sky-layout-':'sky-circuit-')+best.toFixed(2))+'s.json';
+            const name=(islandFlight?(flightDay?`cloud-${flightDay}-`:'cloud-run-')+bestFlight.at(-1).toFixed(2):(guestCircuit?'sky-layout-':'sky-circuit-')+best.toFixed(2))+'s.json';
             downloadGhost(name,bestGhostJSON());
         };
         document.getElementById('import-lap').onclick=()=>lapFile.click();
@@ -1940,9 +1947,9 @@
             raceRival.hidden=true;
             const data=await readGhost(file);
             if(read!==lapRead || !skyBreak.open)return;
-            const format=islandFlight?'cloud-run-v1':guestCircuit?'sky-layout-v1':'sky-circuit-v1';
-            if(data?.format!==format || (guestCircuit&&data.course.toLowerCase()!==courseCode)){
-                lapNote.textContent=guestCircuit?'Choose a ghost for this Apex layout under 256 KB. No change made.':
+            const format=flightDay?'cloud-daily-v1':islandFlight?'cloud-run-v1':guestCircuit?'sky-layout-v1':'sky-circuit-v1';
+            if(data?.format!==format || (flightDay&&data.day!==flightDay) || (guestCircuit&&data.course.toLowerCase()!==courseCode)){
+                lapNote.textContent=flightDay?`Choose a Daily Cloud Run ghost from ${flightDay}. No change made.`:guestCircuit?'Choose a ghost for this Apex layout under 256 KB. No change made.':
                     `Choose a complete ${islandFlight?'Cloud Run':'Sky Circuit'} ghost under 256 KB. No change made.`;
                 return;
             }
@@ -2351,22 +2358,41 @@
             seek(at);
         }
         let timeTrial=false, islandFlight=false;
-        const flightPath=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
+        const standardFlight=[sites[0],sites[1],sites[3],sites[4],sites[2],[0,48,0]];
+        let flightPath=standardFlight,flightDay=null;
+        const utcDay=()=>new Date().toISOString().slice(0,10);
+        function dailyFlight(day){
+            // Walk all 119 non-standard permutations before repeating a route.
+            let rank=1+((Date.parse(day)/86400000*53%119)+119)%119;
+            const pool=standardFlight.slice(0,5);
+            const path=[24,6,2,1,1].map(divisor=>{
+                const index=Math.floor(rank/divisor);
+                rank%=divisor;
+                return pool.splice(index,1)[0];
+            });
+            return [...path,standardFlight[5]];
+        }
         const flightKey='sky-realms:cloud-run:v1';
+        const dailyFlightKey='sky-realms:cloud-daily:v1';
         let bestFlight=null,flightSplits=[];
         let flightGhost=null,flightTrack=[],trackInterval=.05;
         function validFlightPoints(points){
             return points.every(([,x,z,y])=>Math.abs(x)<=270 && Math.abs(z)<=270 && y>=0 && y<=100);
         }
-        try {
-            const saved=JSON.parse(localStorage.getItem(flightKey));
+        function loadFlightRecord(){
+          bestFlight=flightGhost=null;
+          try {
+            const daily=flightDay&&JSON.parse(localStorage.getItem(dailyFlightKey));
+            if(flightDay&&daily?.day!==flightDay)return;
+            const saved=flightDay?daily.times:JSON.parse(localStorage.getItem(flightKey));
             if(Array.isArray(saved) && saved.length===flightPath.length &&
                 saved.every((t,i)=>Number.isFinite(t) && t>(saved[i-1]??0)))bestFlight=saved;
-            const points=JSON.parse(localStorage.getItem(flightKey+':replay'));
+            const points=flightDay?daily.points:JSON.parse(localStorage.getItem(flightKey+':replay'));
             if(bestFlight && Array.isArray(points) && points.length>=2 &&
                 validLap({time:bestFlight.at(-1),splits:bestFlight.slice(0,-1),points}) &&
                 validFlightPoints(points) && points.at(-1)[0]===bestFlight.at(-1))flightGhost=points;
-        } catch {}
+          } catch {}
+        }
         function gliderWing(){
             const [,accent,shell]=liveries[worn];
             const ink=0x142238,light=0x72faff;
@@ -2524,7 +2550,7 @@
             if(!gateCrossing && time-flightTrack.at(-1)[0]<trackInterval)return;
             if(gateCrossing && flightTrack.at(-1)[0]>=time)flightTrack.pop();
             if(flightTrack.length>=1800){
-                flightTrack=flightTrack.filter((_,i)=>i%2===0);
+                flightTrack=flightTrack.filter(([t],i)=>i%2===0||flightSplits.includes(t));
                 trackInterval*=2;
             }
             flightTrack.push([time,p.x,p.z,p.y]);
@@ -2634,6 +2660,7 @@
             trackInterval=.05;
             player.position.set(0,70,0);
             player.rotation.set(0,0,0);
+            if(flightDay)player.rotation.y=Math.atan2(-flightPath[0][0],-flightPath[0][2]);
             document.getElementById('full-flight').hidden=!drill;
             document.getElementById('restart-lap').textContent=drill?'Retry leg':'Restart flight';
             if(drill){
@@ -2716,6 +2743,7 @@
             split.textContent=`${flightIndex===5?'Skyport':`Island ${flightIndex+1}/5`} · ${arrow}${Math.round(distance)}m\n`+
                 (flightTime?`${flightTime.toFixed(1)}s · ${boostWait?`Boost ${boostWait.toFixed(1)}s`:'Boost ready'}`:'Move to start · Hold Space / A to boost\nF / X face ring · Arrows look');
             const reference=rival?.splits || bestFlight;
+            if(flightDay&&!flightTime)split.textContent+=`\nDaily · ${flightDay} UTC`;
             updatePace(flightTime);
             if(drill){
                 const gap=flightTime>drill.goal?'finished':flightTime?`${Math.round(p.distanceTo(pacePilot.position))}m apart`:'your line';
@@ -2785,7 +2813,7 @@
             if(flightIndex===flightPath.length){
                 flightTime=crossing;
                 pauseSky();
-                document.getElementById('pause-title').textContent='Cloud Run complete';
+                document.getElementById('pause-title').textContent=flightDay?`Daily complete · ${flightDay}`:'Cloud Run complete';
                 showSectors(flightSplits,rival?[...rival.splits,rival.time]:bestFlight);
                 let result=`5 islands · Back at Skyport in ${flightTime.toFixed(2)}s`;
                 if(rival)result+=` · ${paceDelta(flightTime-rival.time)} vs rival`;
@@ -2793,7 +2821,12 @@
                     bestFlight=flightSplits;
                     flightGhost=flightTrack;
                     result+=' · Personal best';
-                    try {
+                    if(flightDay){
+                        if(flightDay!==utcDay())result+=' (session only)';
+                        else try{
+                            localStorage.setItem(dailyFlightKey,JSON.stringify({day:flightDay,times:bestFlight,points:flightGhost}));
+                        }catch{result+=' (session only)'}
+                    }else try {
                         localStorage.setItem(flightKey,JSON.stringify(bestFlight));
                         try { localStorage.setItem(flightKey+':replay',JSON.stringify(flightGhost)); }
                         catch { result+=' (ghost session only)'; }
@@ -2880,7 +2913,10 @@
 
         function startGame(mode, controller = false) {
             if (gameState !== 'menu') return;
-            islandFlight=mode==='flight';
+            islandFlight=mode==='flight'||mode==='daily';
+            flightDay=mode==='daily'?(rival?.day||utcDay()):null;
+            flightPath=flightDay?dailyFlight(flightDay):standardFlight;
+            if(islandFlight)loadFlightRecord();
             timeTrial=mode==='trial'||islandFlight;
             if(timeTrial){
                 world.visible=false;
