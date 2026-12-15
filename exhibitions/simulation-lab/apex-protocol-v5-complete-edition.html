@@ -1089,7 +1089,8 @@
         #sprint-trace { display:block; width:100%; height:min(24vh,190px); margin:8px auto; background:#06101d }
         #sprint-time { width:100%; accent-color:#62fff4; cursor:ew-resize }
         #sprint-position { font-size:13px; font-variant-numeric:tabular-nums }
-        #sprint-result button { margin:8px 2px 0; padding:10px 12px; color:#62fff4; background:#06101d; border:1px solid #62fff4; cursor:pointer }
+        #sprint-result button,#sprint-speed { margin:8px 2px 0; padding:10px 12px; color:#62fff4; background:#06101d; border:1px solid #62fff4; cursor:pointer }
+        #sprint-loop[aria-pressed=true] { background:#62fff4; color:#06101d }
         @media(max-height:510px) {
             #title-screen #brief { display:none }
             #title-screen h1 { font-size:15vh }
@@ -1409,7 +1410,15 @@
                 <div id="sprint-total"></div>
                 <canvas id="sprint-trace" width="880" height="380" aria-label="Your path in cyan and the runner in pink"></canvas>
                 <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
-                <div id="sprint-position"></div>
+                <div id="sprint-position" aria-live="off"></div>
+                <div>
+                    <button type="button" id="sprint-play">Play</button>
+                    <select id="sprint-speed" aria-label="Chase replay speed">
+                        <option value=".25">¼×</option><option value=".5">½×</option>
+                        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+                    </select>
+                    <button type="button" id="sprint-loop" aria-pressed="false" disabled>Loop leg</button>
+                </div>
                 <div>Choose a leg to review</div>
                 <div id="sprint-splits"></div>
                 <div id="sprint-tip"></div>
@@ -8785,6 +8794,7 @@
             try {history.replaceState(null,'',location.pathname+location.search)} catch {}
         }
         function startGame(checkpoint = null) {
+            stopSprintReplay();
             document.getElementById('save-warning').hidden=true;
             if(practice() && checkpoint?.deck)setup=checkpoint.deck;
             if(matchMedia('(pointer:coarse)').matches && !document.getElementById('touch-controls').classList.contains('active')){
@@ -8920,6 +8930,7 @@
         }
 
         function quitToMenu() {
+            stopSprintReplay();
             finishLab();
             document.getElementById('pause-screen').classList.add('hidden');
             document.getElementById('gameover-screen').classList.add('hidden');
@@ -8933,6 +8944,47 @@
         }
 
         const reviewTime=document.getElementById('sprint-time');
+        const sprintPlay=document.getElementById('sprint-play');
+        const sprintSpeed=document.getElementById('sprint-speed');
+        const sprintLoop=document.getElementById('sprint-loop');
+        let replayLeg=null,replayFrame=0;
+        function stopSprintReplay(){
+            cancelAnimationFrame(replayFrame);
+            replayFrame=0;
+            sprintPlay.textContent='Play';
+        }
+        sprintLoop.onclick=()=>{
+            const enabled=sprintLoop.getAttribute('aria-pressed')!=='true';
+            sprintLoop.setAttribute('aria-pressed',String(enabled));
+            if(enabled){
+                stopSprintReplay();
+                reviewTime.value=replayLeg.start;
+                drawSprintTrace();
+            }
+        };
+        sprintPlay.onclick=()=>{
+            if(replayFrame)return stopSprintReplay();
+            let time=reviewTime.valueAsNumber,last=performance.now();
+            const loop=()=>sprintLoop.getAttribute('aria-pressed')==='true';
+            if(loop()&&(time<replayLeg.start||time>=replayLeg.end))time=replayLeg.start;
+            else if(time>=Number(reviewTime.max))time=0;
+            sprintPlay.textContent='Pause';
+            function tick(now){
+                if(now-last>=1000/30){
+                    time+=(now-last)*sprintSpeed.value/1000;
+                    last=now;
+                    if(loop()&&time>=replayLeg.end){
+                        const {start,end}=replayLeg;
+                        time=start+(time-start)%(end-start);
+                    }
+                    reviewTime.value=time;
+                    drawSprintTrace();
+                    if(time>=Number(reviewTime.max))return stopSprintReplay();
+                }
+                replayFrame=requestAnimationFrame(tick);
+            }
+            replayFrame=requestAnimationFrame(tick);
+        };
         const practiceLeg=document.getElementById('practice-leg');
         practiceLeg.onclick=()=>{
             if(fullTrial){
@@ -8988,11 +9040,15 @@
             document.getElementById('sprint-position').textContent=text;
             reviewTime.setAttribute('aria-valuetext',text);
         }
-        reviewTime.oninput=drawSprintTrace;
+        reviewTime.oninput=()=>{stopSprintReplay();drawSprintTrace()};
         window.addEventListener('resize',()=>{
             if(reviewTime.offsetWidth && sprintTrace.length)drawSprintTrace();
         });
         function finishSprint(percent){
+            stopSprintReplay();
+            replayLeg=null;
+            sprintLoop.disabled=true;
+            sprintLoop.setAttribute('aria-pressed','false');
             const splits=document.getElementById('sprint-splits');
             splits.replaceChildren();
             const total=sprintLegs.at(-1).t;
@@ -9003,6 +9059,9 @@
             let worst=.005,selected=-1,tip=percent===100?'Perfect tracking. Every leg was inside 3 m.':'Less than 0.01s lost per leg.';
             function chooseLeg(i){
                 const {t,cue}=sprintLegs[i],next=sprintLegs[i+1].t;
+                stopSprintReplay();
+                replayLeg={start:t,end:next};
+                sprintLoop.disabled=false;
                 splits.querySelectorAll('button').forEach((button,j)=>button.setAttribute('aria-pressed',String(i===j)));
                 reviewTime.value=(t+next)/2;
                 if(!fullTrial){
@@ -9187,6 +9246,7 @@
         document.addEventListener('contextmenu', e => e.preventDefault());
 
         document.addEventListener('visibilitychange', () => {
+            if(document.hidden)stopSprintReplay();
             if (document.hidden && state.current === GameState.PLAYING) pauseGame();
         });
 
