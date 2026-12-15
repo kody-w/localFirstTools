@@ -16,9 +16,19 @@ const document = {getElementById:()=>({})};
 const state = {player:{position:{toArray:()=>[3,2,1]}}};
 require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
+  section('function skyCircuitRoute(', 'const routeFile=') +
   section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const sky={time:12,splits:[1,2,3,4,5],points:[[0,2,-8],[3,7,-12,6.75],[12,2,-8,3]]};
+  const adapted=skyCircuitRoute(sky);
+  assert.equal(adapted.scale,1);
+  assert.equal(JSON.stringify(adapted.frames[0]),'{"t":0,"p":[0,1.8,6]}');
+  assert.equal(JSON.stringify(adapted.frames[1]),'{"t":3,"p":[5,5.55,2]}');
+  sky.points[1][2]=300;
+  assert(skyCircuitRoute(sky).frames.every(({p})=>Math.hypot(p[0],p[2])<=48));
+  sky.points[1][0]=12;
+  assert.equal(skyCircuitRoute(sky),null);
   assert.equal(timeInside([-6,0,0],[6,0,0],2),1);
   assert.equal(timeInside([0,3,0],[0,3,0],1),1);
   assert.equal(timeInside([0,4,0],[0,4,0],1),0);
