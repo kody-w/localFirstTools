@@ -1388,6 +1388,11 @@
                     <summary>Wave checkpoints</summary>
                     <p>Resume a saved wave. Your next completed wave updates that mode’s save. Unsaved Lab edits won’t be applied.</p>
                     <div id="lab-checkpoints"></div>
+                    <div id="checkpoint-exports"></div>
+                    <button type="button" id="checkpoint-open">Open checkpoint JSON</button>
+                    <input type="file" id="checkpoint-file" accept=".json,application/json" hidden>
+                    <p id="checkpoint-note" role="status"></p>
+                    <button type="button" id="checkpoint-resume" hidden></button>
                 </details>
                 <button value="apply" formnovalidate>Save setup</button>
                 <button value="cancel" formnovalidate>Cancel</button>
@@ -9353,9 +9358,62 @@
         function loadGame() {
             startGame(checkpoint());
         }
+        function portableCheckpoint(data){
+            if(data?.format!=='stormline-checkpoint-v1'||!['standard','practice'].includes(data.mode))return null;
+            const {wave,score,upgrades,deck}=data;
+            if(!Number.isSafeInteger(wave)||wave<1||wave>10000||
+               !Number.isSafeInteger(score)||score<0||score>1e12||
+               !Array.isArray(upgrades)||upgrades.length>Math.min(wave,512)||
+               !upgrades.every(name=>UpgradePool.some(item=>item.name===name)))return null;
+            const saved={wave,score,upgrades};
+            if(data.mode==='practice'){
+                saved.deck=practiceDeck(deck);
+                if(!saved.deck)return null;
+            }else if(deck!=null)return null;
+            return saved;
+        }
+        const checkpointFile=document.getElementById('checkpoint-file');
+        const checkpointNote=document.getElementById('checkpoint-note');
+        const checkpointResume=document.getElementById('checkpoint-resume');
+        let checkpointRead=0;
+        document.getElementById('checkpoint-open').onclick=()=>checkpointFile.click();
+        checkpointFile.onchange=async()=>{
+            const [file]=checkpointFile.files;
+            checkpointFile.value='';
+            if(!file)return;
+            const read=++checkpointRead;
+            checkpointResume.hidden=true;
+            checkpointResume.onclick=null;
+            let saved;
+            if(file.size<=65536){
+                try{saved=portableCheckpoint(JSON.parse(await file.text()))}catch{}
+            }
+            if(!lab.open||read!==checkpointRead)return;
+            if(!saved){
+                checkpointNote.textContent='Choose a valid Stormline checkpoint up to 64 KB. Saves unchanged.';
+                return;
+            }
+            const mode=saved.deck?'Practice':'Standard';
+            const layout=saved.deck?` · ${saved.deck.items.length} landmark${saved.deck.items.length===1?'':'s'}${saved.deck.vote?' · Sim vote':''}`:'';
+            checkpointNote.textContent=`${mode} · Wave ${saved.wave} · ${saved.score.toLocaleString()} pts${layout} · `+
+                (saved.upgrades.join(', ')||'No upgrades')+`. Completing a wave updates your ${mode.toLowerCase()} save.`;
+            checkpointResume.textContent=`Resume ${mode} wave ${saved.wave}`;
+            checkpointResume.hidden=false;
+            checkpointResume.onclick=()=>{
+                setup=saved.deck||{items:[],ghost:!!menuSetup.ghost};
+                lab.close();
+                startGame(saved);
+            };
+        };
         function refreshCheckpoints(){
             const history=document.getElementById('lab-history');
             const list=document.getElementById('lab-checkpoints');
+            const exports=document.getElementById('checkpoint-exports');
+            exports.replaceChildren();
+            checkpointRead++;
+            checkpointNote.textContent='';
+            checkpointResume.hidden=true;
+            checkpointResume.onclick=null;
             list.replaceChildren();
             history.open=false;
             const mode=practice()?'Practice':'Standard';
@@ -9372,8 +9430,17 @@
                     startGame(saved);
                 };
                 list.append(button);
+                const data={format:'stormline-checkpoint-v1',mode:mode.toLowerCase(),wave:saved.wave,score,
+                    upgrades:saved.upgrades||[],deck:practice()?saved.deck||practiceDeck(setup):undefined};
+                if(portableCheckpoint(data)){
+                    const download=document.createElement('button');
+                    download.type='button';
+                    download.textContent=`Export ${older?'previous':'latest'} · Wave ${data.wave}`;
+                    download.onclick=()=>downloadLab(`stormline-${data.mode}-wave-${data.wave}.json`,data);
+                    exports.append(download);
+                }
             }
-            history.hidden=!list.childElementCount;
+            history.hidden=false;
             history.querySelector('summary').textContent=`${mode} wave checkpoints`;
         }
 

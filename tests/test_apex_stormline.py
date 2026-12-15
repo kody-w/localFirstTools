@@ -19,8 +19,20 @@ require('node:vm').runInThisContext(
   section('const colors={wall:', 'function drawDeck(') +
   section('function skyCircuitRoute(', 'const routeFile=') +
   section('function checkpoint(', 'function loadGame()') +
+  section('function portableCheckpoint(', 'const checkpointFile=') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const UpgradePool=[{name:'Health Boost'}];
+  const file={format:'stormline-checkpoint-v1',mode:'standard',wave:3,score:800,upgrades:['Health Boost']};
+  assert.deepEqual(portableCheckpoint(file),{wave:3,score:800,upgrades:['Health Boost']});
+  const deck={items:[{type:'pillar',x:0,z:4}],map:true,vote:false};
+  assert.equal(portableCheckpoint({...file,deck}),null);
+  assert.equal(portableCheckpoint({...file,mode:'practice'}),null);
+  assert.equal(portableCheckpoint({...file,upgrades:['missing']}),null);
+  const imported=portableCheckpoint({...file,mode:'practice',deck});
+  deck.items[0].x=99;
+  assert.equal(imported.deck.items[0].x,0);
+  assert.equal(portableCheckpoint({...file,mode:'practice',deck}),null);
   const pinned={best:80,positions:Array(93).fill(125)};
   assert.deepEqual(courseGhost(pinned,1).at(-1),{t:1,p:[1.25,1.25,1.25]});
   assert.equal(courseGhost(pinned,2),null);
