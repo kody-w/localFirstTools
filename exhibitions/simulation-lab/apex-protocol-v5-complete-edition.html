@@ -1082,6 +1082,9 @@
         #lab #course-code { display:block; width:100%; height:40px; padding:6px; font:15px monospace }
         #lab-gap { color:#ffbc76 }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
+        #lab-checkpoints button { display:flex; align-items:center; width:100%; gap:12px; text-align:left }
+        #lab-history canvas { width:88px; height:88px; flex:none }
+        #lab-history #checkpoint-map { width:min(100%,220px); height:auto }
         #lab [value="apply"] { background:#78f6df; color:#041325; font-weight:bold }
         #lab-status { display:block; font-size:13px; margin:6px 0; color:#ffcb8c }
         #lab-live { display:block; color:#ffa9ff; font-size:10px; letter-spacing:0 }
@@ -1392,6 +1395,8 @@
                     <button type="button" id="checkpoint-open">Open checkpoint JSON</button>
                     <input type="file" id="checkpoint-file" accept=".json,application/json" hidden>
                     <p id="checkpoint-note" role="status"></p>
+                    <canvas id="checkpoint-map" width="400" height="400" hidden aria-label="Checkpoint landmarks, spawn and wave relay"></canvas>
+                    <button type="button" id="checkpoint-edit" hidden>Copy landmarks into editor</button>
                     <button type="button" id="checkpoint-resume" hidden></button>
                 </details>
                 <button value="apply" formnovalidate>Save setup</button>
@@ -8431,22 +8436,26 @@
             });
             c.restore();
         }
-        function drawDeck(message=''){
-            document.getElementById('lab-undo').disabled=!undoDeck.length;
-            document.getElementById('lab-redo').disabled=!redoDeck.length;
-            const c=grid.getContext('2d');
+        function drawLayout(c,items,wave=1){
+            const bearing=(wave-1)*Math.PI*.75;
             c.fillStyle='#06101d'; c.fillRect(0,0,400,400);
             c.strokeStyle='#1d3e54';
             for(let i=0;i<=400;i+=16){
                 c.beginPath();c.moveTo(i,0);c.lineTo(i,400);c.moveTo(0,i);c.lineTo(400,i);c.stroke();
             }
             c.strokeStyle='#68fff3';
-            for(const [x,y,r] of [[200,200,192],[200,128,16],[200,224,6]]){
+            for(const [x,y,r] of [[200,200,192],[200+72*Math.sin(bearing),200-72*Math.cos(bearing),16],[200,224,6]]){
                 c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.stroke();
             }
-            for(const o of draft){
+            for(const o of items){
                 c.fillStyle=colors[o.type];c.fillRect(194+4*o.x,194+4*o.z,12,12);
             }
+        }
+        function drawDeck(message=''){
+            document.getElementById('lab-undo').disabled=!undoDeck.length;
+            document.getElementById('lab-redo').disabled=!redoDeck.length;
+            const c=grid.getContext('2d');
+            drawLayout(c,draft);
             if(courseTools.hidden)drawRoute(c);
             else drawCourse(c);
             const editing=document.activeElement===grid;
@@ -9375,6 +9384,24 @@
         const checkpointFile=document.getElementById('checkpoint-file');
         const checkpointNote=document.getElementById('checkpoint-note');
         const checkpointResume=document.getElementById('checkpoint-resume');
+        const checkpointMap=document.getElementById('checkpoint-map');
+        const checkpointEdit=document.getElementById('checkpoint-edit');
+        function checkpointLayout(canvas,saved){
+            const c=canvas.getContext('2d');
+            c.lineWidth=4;
+            drawLayout(c,saved.deck?.items||[],saved.wave);
+        }
+        function editCheckpoint(saved){
+            sketchMode(false);
+            changeDeck(saved.deck.items.map(item=>({...item})));
+            grid.focus();
+            drawDeck(`Wave ${saved.wave} landmarks copied. Undo to restore your draft. Save setup to keep.`);
+        }
+        function clearCheckpointPreview(){
+            checkpointNote.textContent='';
+            checkpointResume.hidden=checkpointEdit.hidden=checkpointMap.hidden=true;
+            checkpointResume.onclick=checkpointEdit.onclick=null;
+        }
         let checkpointRead=0;
         document.getElementById('checkpoint-open').onclick=()=>checkpointFile.click();
         checkpointFile.onchange=async()=>{
@@ -9382,8 +9409,7 @@
             checkpointFile.value='';
             if(!file)return;
             const read=++checkpointRead;
-            checkpointResume.hidden=true;
-            checkpointResume.onclick=null;
+            clearCheckpointPreview();
             let saved;
             if(file.size<=65536){
                 try{saved=portableCheckpoint(JSON.parse(await file.text()))}catch{}
@@ -9398,6 +9424,12 @@
             checkpointNote.textContent=`${mode} · Wave ${saved.wave} · ${saved.score.toLocaleString()} pts${layout} · `+
                 (saved.upgrades.join(', ')||'No upgrades')+`. Completing a wave updates your ${mode.toLowerCase()} save.`;
             checkpointResume.textContent=`Resume ${mode} wave ${saved.wave}`;
+            checkpointLayout(checkpointMap,saved);
+            checkpointMap.hidden=false;
+            if(saved.deck?.items.length){
+                checkpointEdit.hidden=false;
+                checkpointEdit.onclick=()=>editCheckpoint(saved);
+            }
             checkpointResume.hidden=false;
             checkpointResume.onclick=()=>{
                 setup=saved.deck||{items:[],ghost:!!menuSetup.ghost};
@@ -9411,9 +9443,7 @@
             const exports=document.getElementById('checkpoint-exports');
             exports.replaceChildren();
             checkpointRead++;
-            checkpointNote.textContent='';
-            checkpointResume.hidden=true;
-            checkpointResume.onclick=null;
+            clearCheckpointPreview();
             list.replaceChildren();
             history.open=false;
             const mode=practice()?'Practice':'Standard';
@@ -9425,6 +9455,11 @@
                 const score=Number.isSafeInteger(saved.score)?saved.score:0;
                 button.textContent=`${older?'Previous':'Latest'} · Wave ${saved.wave} · ${score.toLocaleString()} pts`+
                     (saved.deck?` · ${saved.deck.items.length} landmark${saved.deck.items.length===1?'':'s'}`:'');
+                const thumbnail=document.createElement('canvas');
+                thumbnail.width=thumbnail.height=400;
+                thumbnail.setAttribute('aria-hidden','true');
+                checkpointLayout(thumbnail,saved);
+                button.prepend(thumbnail);
                 button.onclick=()=>{
                     lab.close();
                     startGame(saved);
@@ -9438,6 +9473,13 @@
                     download.textContent=`Export ${older?'previous':'latest'} · Wave ${data.wave}`;
                     download.onclick=()=>downloadLab(`stormline-${data.mode}-wave-${data.wave}.json`,data);
                     exports.append(download);
+                }
+                if(saved.deck?.items.length){
+                    const edit=document.createElement('button');
+                    edit.type='button';
+                    edit.textContent=`Copy wave ${saved.wave} landmarks into editor`;
+                    edit.onclick=()=>editCheckpoint(saved);
+                    exports.append(edit);
                 }
             }
             history.hidden=false;
