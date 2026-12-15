@@ -75,6 +75,8 @@
             text-align:center; font:12px/1.5 monospace; color:#ffcf77; padding:6px }
         #trail canvas { display:block; width:100% }
         #trail-distance { color:#90ffff }
+        #survey-status { color:#ffadf4; white-space:pre-line }
+        #survey-toggle { pointer-events:auto; width:auto }
         @media (pointer:coarse) {
             #instructions { bottom:64px!important; box-sizing:border-box; padding:0 14px 0 145px; text-align:right!important }
             #instructions .keyboard-help { display:none }
@@ -175,9 +177,11 @@
             <canvas id="trail-map" width="320" height="320" aria-label="Trail, facing up. Gold marks the landing site."></canvas>
             <div id="trail-home"></div>
             <div id="trail-distance"></div>
+            <div id="survey-status"></div>
         </div>
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
+        <button id="survey-toggle">Start survey</button>
         <button id="ground-view">First person</button>
         <button id="walk-pad" aria-label="Drag to walk">Walk<span></span></button>
         <div class="keyboard-help">WASD or left stick to move · Mouse or right stick to look<br>V or Y for view · ESC for menu · B for orbit</div>
@@ -1174,8 +1178,61 @@
         const trailMap=document.getElementById('trail-map').getContext('2d');
         const trailFacing=new THREE.Vector3();
         let trail=[], walked=0, trailStep=2, nextTrailDraw=0;
+        const surveyToggle=document.getElementById('survey-toggle');
+        const surveyStatus=document.getElementById('survey-status');
+        const surveyMarker=new THREE.Group();
+        surveyMarker.visible=false;
+        const perimeter=new THREE.BufferGeometry();
+        perimeter.setAttribute('position',new THREE.BufferAttribute(new Float32Array(64*3),3));
+        surveyMarker.add(new THREE.LineLoop(perimeter,new THREE.LineBasicMaterial({color:0xff8eef})));
+        const signal=new THREE.Mesh(new THREE.CylinderGeometry(.25,.65,18,12),
+            new THREE.MeshBasicMaterial({color:0xff8eef,transparent:true,opacity:.78,depthWrite:false}));
+        surveyMarker.add(signal);
+        let surveySites=[], siteIndex=0;
+        function resetSurvey(){
+            surveySites=[];
+            siteIndex=0;
+            surveyMarker.visible=false;
+            surveyStatus.textContent='';
+            surveyToggle.textContent='Start survey';
+        }
+        function placeSurveyMarker(){
+            const {x,z}=surveySites[siteIndex];
+            const floor=(x,z)=>Math.max(STATE.surfaceHeightFn(x,z),STATE.waterLevel);
+            signal.position.set(x,floor(x,z)+9,z);
+            const points=perimeter.attributes.position;
+            for(let i=0;i<points.count;i++){
+                const a=2*Math.PI*i/points.count;
+                const px=THREE.MathUtils.clamp(x+14*Math.cos(a),-9999,9999);
+                const pz=THREE.MathUtils.clamp(z+14*Math.sin(a),-9999,9999);
+                points.setXYZ(i,px,floor(px,pz)+.25,pz);
+            }
+            points.needsUpdate=true;
+            perimeter.computeBoundingSphere();
+            surveyMarker.visible=true;
+        }
+        surveyToggle.onclick=()=>{
+            if(surveyMarker.visible)return resetSurvey();
+            resetSurvey();
+            const {x,z}=trail[0],east=x>9899?-100:100,north=z>9899?-100:100;
+            surveySites=[{x,z:z+north},{x:x+east,z:z+north},{x:x+east,z},{x,z}];
+            surveyToggle.textContent='End survey';
+            placeSurveyMarker();
+        };
+        function surveyArrival(x,z){
+            const site=surveySites[siteIndex];
+            if(Math.hypot(site.x-x,site.z-z)>14)return;
+            site.height=STATE.surfaceHeightFn(site.x,site.z);
+            if(++siteIndex<surveySites.length)return placeSurveyMarker();
+            const heights=surveySites.map(s=>s.height);
+            const relief=Math.max(...heights)-Math.min(...heights);
+            surveyMarker.visible=false;
+            surveyStatus.textContent=`Survey complete\nRelief ${relief.toFixed(1)}m\n${heights.filter(h=>h<STATE.waterLevel).length}/4 submerged`;
+            surveyToggle.textContent='Repeat survey';
+        }
         function updateTrail(){
             const {x,z}=STATE.player.position;
+            if(surveyMarker.visible)surveyArrival(x,z);
             const previous=trail.at(-1);
             if(Math.hypot(x-previous.x,z-previous.z)>=trailStep){
                 trail.push({x,z});
@@ -1191,9 +1248,8 @@
             const yaw=Math.atan2(trailFacing.x,trailFacing.z);
             const dx=trail[0].x-x,dz=trail[0].z-z;
             const distance=Math.hypot(dx,dz);
-            const bearing=yaw-Math.atan2(dx,dz);
-            const arrow=['↑','↗','→','↘','↓','↙','←','↖'][(Math.round(bearing*4/Math.PI)+8)%8];
-            document.getElementById('trail-home').textContent=distance<2?'At landing site':`${arrow} Landing ${Math.round(distance)}m`;
+            const heading=(dx,dz)=>['↑','↗','→','↘','↓','↙','←','↖'][(Math.round((yaw-Math.atan2(dx,dz))*4/Math.PI)+8)%8];
+            document.getElementById('trail-home').textContent=distance<2?'At landing site':`${heading(dx,dz)} Landing ${Math.round(distance)}m`;
             document.getElementById('trail-distance').textContent=`${Math.round(walked)}m walked`;
             const c=trailMap;
             c.clearRect(0,0,320,320);
@@ -1206,13 +1262,21 @@
             c.clip();
             c.save();
             c.rotate(yaw);
-            const scale=132/Math.max(40,distance);
+            const target=surveyMarker.visible?surveySites[siteIndex]:null;
+            const range=target?Math.hypot(target.x-x,target.z-z):0;
+            const scale=132/Math.max(40,distance,range);
             c.beginPath();
             for(const p of trail)c.lineTo((x-p.x)*scale,(z-p.z)*scale);
             c.lineTo(0,0);
             c.strokeStyle='#77faff';c.lineWidth=5;c.stroke();
             c.fillStyle='#ffcf77';
             c.beginPath();c.arc(-dx*scale,-dz*scale,10,0,2*Math.PI);c.fill();
+            if(target){
+                const arrow=heading(target.x-x,target.z-z);
+                surveyStatus.textContent=`${siteIndex===3?'Return home':`Site ${siteIndex+1}/3`}\n${arrow} ${Math.round(range)}m`;
+                c.strokeStyle='#ff8eef';
+                c.beginPath();c.arc((x-target.x)*scale,(z-target.z)*scale,Math.max(12,14*scale),0,2*Math.PI);c.stroke();
+            }
             c.restore();
             c.beginPath();c.moveTo(0,-19);c.lineTo(13,13);c.lineTo(0,8);c.lineTo(-13,13);c.closePath();
             c.fillStyle='white';c.fill();
@@ -1231,6 +1295,8 @@
                 generateSurfaceTerrain(planet);
                 landingRelay.anchor(x>9992?x-5:x+5,z>9992?z-5:z+5);
                 surfaceGroup.add(landingRelay);
+                resetSurvey();
+                surfaceGroup.add(surveyMarker);
                 
                 // Setup 3rd Person Player
                 if (!STATE.player) STATE.player = surveySuit();
@@ -1468,7 +1534,7 @@
                 if (!keys['v']) keys.vPressed = false;
 
                 // Movement
-                const speed = 100.0;
+                const speed = surveyMarker.visible ? 24 : 100;
                 let inputX = walk.x;
                 let inputZ = walk.y;
                 
