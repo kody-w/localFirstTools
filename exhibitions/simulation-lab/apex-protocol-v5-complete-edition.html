@@ -8201,13 +8201,20 @@
             const a=frames[i], b=frames[Math.min(i+1,end)];
             const mix=a===b?0:Math.min(1,(t-a.t)/(b.t-a.t));
             const [x,y,z]=a.p.map((v,j)=>v+(b.p[j]-v)*mix);
+            let comparison=null;
             if(previewName==='File' && savedRoute.length && compareRoute.checked){
                 const gap=document.getElementById('lab-gap');
                 const seconds=offset.valueAsNumber+Number(scrub.value);
                 if(!Number.isFinite(seconds)||offset.valueAsNumber<0||seconds>Number(offset.max)){
                     gap.textContent=`Outside ${savedName} run (0–${Number(offset.max).toFixed(2)}s)`;
                 }else{
-                    const [sx,sy,sz]=sampleRoute(savedRoute,savedRoute[0].t+seconds);
+                    const stamp=savedRoute[0].t+seconds;
+                    let j=0;
+                    while(j+1<savedRoute.length&&savedRoute[j+1].t<=stamp)j++;
+                    const start=savedRoute[j],end=savedRoute[j+1]||start;
+                    const fraction=start===end?0:(stamp-start.t)/(end.t-start.t);
+                    const [sx,sy,sz]=start.p.map((v,k)=>v+(end.p[k]-v)*fraction);
+                    comparison={x:sx,y:sy,z:sz,i:j,mix:fraction};
                     c.save();
                     c.strokeStyle='#ffbc76';c.lineWidth=2;c.setLineDash([6,4]);
                     c.beginPath();
@@ -8231,7 +8238,7 @@
             const covered=routeLengths[i]+speed*(t-a.t);
             document.getElementById('lab-motion').textContent=`${covered.toFixed(1)} / ${routeLengths[end].toFixed(1)}m · ${speed.toFixed(1)} m/s`;
             scrub.setAttribute('aria-valuetext',readout);
-            return {x,y,z,i,mix};
+            return {x,y,z,i,mix,comparison};
         }
         scrub.oninput=()=>{stopRoute();drawDeck()};
         mapToggle.onchange=voteToggle.onchange=()=>{refreshRoute();drawDeck()};
@@ -8523,8 +8530,8 @@
             const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshBasicMaterial({map:floorMap}));
             floor.rotation.x=-Math.PI/2;
             const models=makeProjectors();
-            const runner=makeRunner();
-            stage.add(floor,models,runner,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
+            const runner=makeRunner(),partner=makeRunner(true);
+            stage.add(floor,models,runner,partner,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
             const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
             modelCanvas.onclick=e=>{
                 if(following)return;
@@ -8538,7 +8545,27 @@
                 deckX=x;deckZ=z;
                 stampDeck();
             };
-            let lastDraft,lastRoute,phases,headings;
+            let lastDraft;
+            const motion=new WeakMap();
+            function placeRunner(rig,frames,{x,y,z,i,mix}){
+                if(!motion.has(frames)){
+                    const phases=[0],headings=[Math.PI];
+                    for(let j=1;j<frames.length;j++){
+                        const a=frames[j-1],b=frames[j],dt=b.t-a.t;
+                        const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],speed=Math.hypot(dx,dz)/dt;
+                        phases.push(phases[j-1]+dt*Math.min(15,speed*2.4));
+                        headings.push(speed>.05?Math.atan2(dx,dz):headings[j-1]);
+                    }
+                    motion.set(frames,{phases,headings});
+                }
+                const {phases,headings}=motion.get(frames);
+                const end=Math.min(i+1,frames.length-1);
+                rig.position.set(x,y-.8,z);
+                rig.rotation.y=headings[end];
+                rig.phase=THREE.MathUtils.lerp(phases[i],phases[end],mix);
+                rig.pose(frames[i],frames[end],0,null);
+            }
+            const centre=new THREE.Vector3();
             return pose=>{
                 if(lastDraft!==draft){
                     configureProjectors(models,draft);
@@ -8548,28 +8575,20 @@
                 followButton.hidden=!pose;
                 if(!pose&&following)setFollow(false);
                 runner.visible=!!pose;
-                if(pose){
-                    if(lastRoute!==previewRoute){
-                        lastRoute=previewRoute;
-                        phases=[0];
-                        headings=[Math.PI];
-                        for(let j=1;j<lastRoute.length;j++){
-                            const a=lastRoute[j-1],b=lastRoute[j],dt=b.t-a.t;
-                            const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],speed=Math.hypot(dx,dz)/dt;
-                            phases.push(phases[j-1]+dt*Math.min(15,speed*2.4));
-                            headings.push(speed>.05?Math.atan2(dx,dz):headings[j-1]);
-                        }
-                    }
-                    const {x,y,z,i,mix}=pose;
-                    const end=Math.min(i+1,lastRoute.length-1);
-                    runner.position.set(x,y-.8,z);
-                    runner.rotation.y=headings[end];
-                    runner.phase=THREE.MathUtils.lerp(phases[i],phases[end],mix);
-                    runner.pose(lastRoute[i],lastRoute[end],0,null);
-                }
-                const angle=modelTurn*Math.PI/4,x=following?pose.x:modelZoom?deckX:0,z=following?pose.z:modelZoom?deckZ:0;
-                const y=following?runner.position.y:0;
+                partner.visible=!!pose?.comparison;
+                if(pose)placeRunner(runner,previewRoute,pose);
+                if(partner.visible)placeRunner(partner,savedRoute,pose.comparison);
+                const angle=modelTurn*Math.PI/4;
+                centre.set(modelZoom?deckX:0,0,modelZoom?deckZ:0);
                 lens.zoom=following?7:modelZoom?3.5:1;
+                if(following){
+                    centre.copy(runner.position);
+                    if(partner.visible){
+                        centre.lerp(partner.position,.5);
+                        lens.zoom=Math.min(7,74.25/(runner.position.distanceTo(partner.position)+5));
+                    }
+                }
+                const {x,y,z}=centre;
                 lens.updateProjectionMatrix();
                 lens.position.set(x+100*Math.sin(angle),y+76,z+100*Math.cos(angle));
                 lens.lookAt(x,y,z);
@@ -8906,13 +8925,13 @@
             };
             return panels;
         }
-        function makeRunner(){
+        function makeRunner(comparison=false){
             const runner=new THREE.Group();
-            runner.name='Stormline pace runner';
+            runner.name=comparison?'Saved run':'Stormline pace runner';
             const box=new THREE.BoxGeometry();
             const finish=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,opacity:0});
             const matrix=new THREE.Matrix4();
-            const shell=0xff82e8, joint=0x762fad, light=0xffebfd, trim=0x74ffff;
+            const shell=comparison?0xffbc76:0xff82e8, joint=comparison?0x994022:0x762fad, light=0xffebfd, trim=comparison?0xffed84:0x74ffff;
             function panels(parts,x=0,y=0){
                 const mesh=new THREE.InstancedMesh(box,finish,parts.length);
                 parts.forEach(([color,w,h,d,px,py,pz],i)=>{
