@@ -50,6 +50,9 @@ canvas{display:block}
 #pause,#use{position:absolute;bottom:10px;right:10px;font-size:12px}
 #use{right:auto;left:10px}
 #break p{margin:14px 0}
+#break{width:min(96vw,650px);max-height:96dvh;overflow:auto;padding:14px}
+#survey{display:block;width:min(100%,60dvh);height:auto;margin:auto;cursor:crosshair;touch-action:manipulation}
+#break #route-note{font-size:13px;color:#b6edeb}
 @media(max-aspect-ratio:1/1){
   #gc{height:100dvh;overflow:hidden}
   #c{height:100%;width:auto;position:absolute;left:50%;transform:translateX(-50%)}
@@ -330,7 +333,10 @@ canvas{display:block}
 <dialog id="break">
   <h2>Expedition suspended</h2>
   <p id="report"></p>
+  <canvas id="survey" width="800" height="600" aria-label="Explored floor. Tap a known passage to plot a route."></canvas>
+  <p id="route-note" role="status"></p>
   <button id="resume">Resume</button>
+  <button id="clear-route">Clear route</button>
   <button id="retry">Restart this cave</button>
 </dialog>
 <div id="hint">Click to lock mouse<br><small>WASD Move · Mouse Look · Click Attack · E Use Item</small></div>
@@ -464,7 +470,7 @@ function genCave(){
 }
 
 // ===== BFS DISTANCE MAP (replaces Dijkstra — uniform cost) =====
-function dijkstra(sx,sy){
+function dijkstra(sx,sy,knownOnly=false){
   const d=Array.from({length:MAP_H},()=>new Float32Array(MAP_W).fill(1e9));
   d[sy][sx]=0;
   const q=new Int32Array(MAP_W*MAP_H*2);let head=0,tail=0;
@@ -474,6 +480,7 @@ function dijkstra(sx,sy){
     for(let i=0;i<4;i++){
       const nx=x+(i===0?-1:i===1?1:0),ny=y+(i===2?-1:i===3?1:0);
       if(nx<0||ny<0||nx>=MAP_W||ny>=MAP_H||map[ny][nx]===T_WALL)continue;
+      if(knownOnly&&!revealed[ny][nx])continue;
       const nd=cd+1;if(nd<d[ny][nx]){d[ny][nx]=nd;q[tail++]=nx;q[tail++]=ny}
     }
   }
@@ -563,6 +570,7 @@ function initGame(seed){
   newFloor();state='playing';
 }
 function newFloor(){
+  lastPTile=[-1,-1];trail=[];
   layoutState=(runSeed^Math.imul(floor,0x9e3779b9))>>>0;
   const{g,floors,stair}=genCave();
   map=g;revealed=Array.from({length:MAP_H},()=>new Uint8Array(MAP_W));
@@ -637,6 +645,11 @@ function update(dt){
     }
     // Reveal via FOV only on tile change
     revealFOV();
+    if(trail.length){
+      const [x,y]=trail[0];
+      trail=routeTo(x,y);
+      if(trail.length===1){trail=[];addMsg('Waypoint reached','#7ff')}
+    }
   }
 
   // Item pickup
@@ -1023,6 +1036,7 @@ function renderMinimap(){
     if(!revealed[Math.floor(it.y)]||!revealed[Math.floor(it.y)][Math.floor(it.x)])continue;
     mx.fillStyle=it.col;mx.fillRect((dx+viewR)*4,(dy+viewR)*3,3,2);
   }
+  paintTrail(mx,4,3,(viewR-px)*4,(viewR-py)*3);
   // Player + direction
   const cx_=viewR*4+2,cy=viewR*3+1.5;
   mx.fillStyle='#ff0';mx.fillRect(cx_-2,cy-1.5,5,4);
@@ -1030,6 +1044,56 @@ function renderMinimap(){
   mx.strokeStyle='#ff0';mx.lineWidth=1;mx.beginPath();
   mx.moveTo(cx_,cy);mx.lineTo(cx_+Math.cos(player.a)*8,cy+Math.sin(player.a)*6);mx.stroke();
 }
+
+const survey=document.getElementById('survey'),note=document.getElementById('route-note');
+let trail=[],surveyBox;
+function routeTo(x,y){
+  if(!revealed[y]?.[x]||map[y][x]===T_WALL)return [];
+  const d=dijkstra(Math.floor(player.x),Math.floor(player.y),true);
+  if(d[y][x]>=1e9)return [];
+  const path=[[x,y]];
+  while(d[y][x]>0){
+    const next=[[x+1,y],[x-1,y],[x,y+1],[x,y-1]].find(([a,b])=>d[b]?.[a]===d[y][x]-1);
+    if(!next)return [];
+    path.push(next);[x,y]=next;
+  }
+  return path;
+}
+function paintTrail(ctx,w,h,ox,oy){
+  if(!trail.length)return;
+  ctx.save();ctx.translate(ox+w/2,oy+h/2);
+  ctx.strokeStyle='#71fff1';ctx.lineWidth=Math.max(2,w*.28);ctx.beginPath();
+  for(const [x,y] of trail)ctx.lineTo(x*w,y*h);
+  ctx.stroke();ctx.beginPath();ctx.arc(trail[0][0]*w,trail[0][1]*h,w*.8,0,Math.PI*2);ctx.stroke();
+  ctx.restore();
+}
+function drawSurvey(){
+  const ctx=survey.getContext('2d'),px=Math.floor(player.x),py=Math.floor(player.y);
+  let left=px,right=px,top=py,bottom=py;
+  for(let y=0;y<MAP_H;y++)for(let x=0;x<MAP_W;x++)if(revealed[y][x]){
+    left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+  }
+  const s=Math.min(40,800/(right-left+3),600/(bottom-top+3));
+  const ox=400-(left+right+1)*s/2,oy=300-(top+bottom+1)*s/2;
+  surveyBox={s,ox,oy};
+  ctx.fillStyle='#080713';ctx.fillRect(0,0,800,600);
+  for(let y=top;y<=bottom;y++)for(let x=left;x<=right;x++)if(revealed[y][x]){
+    ctx.fillStyle=map[y][x]===T_WALL?'#262337':map[y][x]===T_STAIR?'#dc89ff':'#656080';
+    ctx.fillRect(ox+x*s,oy+y*s,s-.6,s-.6);
+  }
+  paintTrail(ctx,s,s,ox,oy);
+  ctx.save();ctx.translate(ox+(px+.5)*s,oy+(py+.5)*s);ctx.rotate(player.a);
+  ctx.fillStyle='#ffdf67';ctx.beginPath();ctx.moveTo(.8*s,0);ctx.lineTo(-.5*s,-.5*s);ctx.lineTo(-.5*s,.5*s);ctx.fill();ctx.restore();
+  note.textContent=trail.length?`Waypoint · ${trail.length-1} steps · Follow cyan on the minimap`:'Tap a passage to plot a route · Gold: you · Violet: stairs';
+  document.getElementById('clear-route').disabled=!trail.length;
+}
+survey.onclick=e=>{
+  const {s,ox,oy}=surveyBox,r=survey.getBoundingClientRect();
+  const path=routeTo(Math.floor(((e.clientX-r.left)*800/r.width-ox)/s),Math.floor(((e.clientY-r.top)*600/r.height-oy)/s));
+  if(path.length<2){note.textContent='Choose another explored passage connected to your position.';return}
+  trail=path;drawSurvey();
+};
+document.getElementById('clear-route').onclick=()=>{trail=[];drawSurvey()};
 
 // ===== INPUT =====
 function clearInputs(){
@@ -1040,6 +1104,7 @@ function clearInputs(){
 function pauseRun(){
   if(state!=='playing')return;
   state='paused';clearInputs();
+  drawSurvey();
   document.getElementById('report').textContent=`Cave ${runSeed} · Floor ${floor} · ${Math.floor(gtime)}s`;
   pauseBox.showModal();
 }
@@ -1051,7 +1116,7 @@ document.getElementById('retry').onclick=()=>{pauseBox.close();initGame(runSeed)
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseRun()});
 document.addEventListener('keydown',e=>{
   if(state!=='playing')return;
-  if(e.code==='KeyP'&&!e.repeat){pauseRun();return}
+  if((e.code==='KeyP'||e.code==='KeyM')&&!e.repeat){pauseRun();return}
   keys[e.code]=true;
   if(state==='playing'){
     if(e.code==='KeyE'){e.preventDefault();useItem()}
