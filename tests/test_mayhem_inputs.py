@@ -48,18 +48,30 @@ def test_optional_inputs_cancel_late_grants_and_preserve_touch():
     subprocess.run(['node', '-e', r"""
 const assert = require('node:assert/strict');
 const html = require('node:fs').readFileSync(0, 'utf8');
-const start = html.indexOf('const handButton =');
+const start = html.indexOf('const touchLeft =');
 const source = html.slice(start, html.indexOf('// ============= GAME LOOP', start));
 const context = {
-    document: {getElementById: () => ({setAttribute(){}})},
+    document: {getElementById: () => ({
+        setAttribute(){}, addEventListener(name, fn){this[name]=fn}, classList:new Set()
+    })},
     window: {addEventListener(){}}, performance, pauseGame(){}, playSound(){},
     navigator: {mediaDevices: {}}, audioCtx: {resume(){}},
-    touchBoost: {classList: {held:true, contains(){return this.held}, remove(){this.held=false}}},
+    triggerHaptic(){}, truck:{targetX:50}, CONFIG:{STEERING_SPEED:5},
     gameState:'playing', isBoosting:false, keys:{}, assert
 };
 require('node:vm').runInNewContext(source + `
 (async () => {
+    for (const pedal of pedals) {
+        pedal.classList.contains = pedal.classList.has;
+        pedal.classList.remove = pedal.classList.delete;
+    }
+    touchLeft.touchstart({preventDefault(){}});
+    touchBoost.touchstart({preventDefault(){}});
     processInput();
+    assert.equal(truck.targetX,45);
+    touchLeft.touchcancel({targetTouches:[]});
+    processInput();
+    assert.equal(truck.targetX,45);
     assert(isBoosting);
     let grant, stopped=0;
     navigator.mediaDevices.getUserMedia = () => new Promise(resolve => grant=resolve);
