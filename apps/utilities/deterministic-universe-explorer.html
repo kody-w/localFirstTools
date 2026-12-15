@@ -65,7 +65,7 @@
         #ui { max-height:calc(100dvh - 80px); overflow:auto }
         .file-button { display: grid; place-items: center; position: relative; width: 100%; margin-top: 5px; padding: 8px 12px; box-sizing: border-box;
             background: rgba(0, 255, 255, 0.1); border: 1px solid #00ffff; color: #00ffff; text-transform: uppercase; font-size: 11px; letter-spacing: 1px; cursor: pointer; }
-        #import-file { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+        .file-button input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer }
         #share-link { display: block; color: #71ffff; padding: 10px 0 2px; }
         #status { font-size: 11px; line-height: 1.5; color: #ffd59b; margin: 6px 0 0; }
         #status:empty { display: none; }
@@ -144,7 +144,7 @@
                 <button id="next-object">Next star →</button>
             </div>
             <details id="universe-controls">
-                <summary>Seed &amp; travel data</summary>
+                <summary>Seed, travel data &amp; suit</summary>
                 <form id="seed-form">
                     <input id="seed-input" aria-label="Universe seed (0 to 4294967295)" inputmode="numeric" pattern="[0-9]+" required>
                     <button type="submit">Go</button>
@@ -152,6 +152,10 @@
                 <div class="button-row">
                     <button id="export-btn" type="button">Export JSON</button>
                     <label class="file-button">Import JSON<input id="import-file" type="file" accept=".json,application/json" aria-label="Import universe JSON"></label>
+                </div>
+                <div class="button-row">
+                    <label class="file-button">Wear Model Lab JSON<input id="suit-file" type="file" accept=".json,application/json" aria-label="Wear Model Lab explorer JSON"></label>
+                    <button id="stock-suit" hidden>Restore survey suit</button>
                 </div>
                 <a id="share-link" href="#">Permalink to this exact view</a>
             </details>
@@ -1088,6 +1092,61 @@
             }, 1000);
         }
 
+        const suitKey='omni-verse:explorer:v1';
+        const stockSuit=document.getElementById('stock-suit');
+        const suitFile=document.getElementById('suit-file');
+        let customSuit=null,suitRead=0;
+        function readSuit(data){
+            const parts=(data?.format==='leviathan:model-lab:v1'?data.model:data)?.parts;
+            if(!Array.isArray(parts)||parts.length!==31||parts[1]?.children?.length!==1)throw Error();
+            function panel({geometry:g,position:p,material:{color}}){
+                if(g.type!=='box'||![g.width,g.height,g.depth].every(v=>Number.isFinite(v)&&v>0&&v<=1)||
+                    ![p.x,p.y,p.z].every(v=>Number.isFinite(v)&&Math.abs(v)<=1.5)||
+                    !(Number.isInteger(color)&&color>=0&&color<=0xffffff||typeof color==='string'&&/^#[a-f0-9]{6}$/i.test(color)))throw Error();
+                return {geometry:{type:'box',width:g.width,height:g.height,depth:g.depth},
+                    position:{x:p.x,y:p.y,z:p.z},material:{color}};
+            }
+            const clean=parts.map(panel);
+            clean[1].children=[panel(parts[1].children[0])];
+            for(const i of [13,23])if(clean[i].position.y!==-1.17||clean[i].geometry.height!==.14)throw Error();
+            return {parts:clean};
+        }
+        try {customSuit=readSuit(JSON.parse(localStorage.getItem(suitKey)))} catch {}
+        stockSuit.hidden=!customSuit;
+        function wearSuit(model){
+            customSuit=model;
+            stockSuit.hidden=!model;
+            const pilot=STATE.player;
+            if(pilot){
+                const next=surveySuit();
+                pilot.children[0].geometry.dispose();
+                pilot.children[0].material.dispose();
+                for(const mesh of pilot.children)mesh.dispose();
+                pilot.clear();
+                pilot.add(...next.children);
+                pilot.limbs=next.limbs;
+            }
+            let message=model?'Model Lab suit equipped for surface walks.':'Survey suit restored.';
+            try {
+                if(model)localStorage.setItem(suitKey,JSON.stringify(model));
+                else localStorage.removeItem(suitKey);
+            }catch{message+=' This session only.'}
+            document.getElementById('status').textContent=message;
+        }
+        stockSuit.onclick=()=>{suitRead++;wearSuit(null)};
+        suitFile.onchange=async()=>{
+            const [file]=suitFile.files;
+            suitFile.value='';
+            if(!file)return;
+            const read=++suitRead;
+            try{
+                if(file.size>1048576)throw Error();
+                const model=readSuit(JSON.parse(await file.text()));
+                if(read===suitRead)wearSuit(model);
+            }catch{
+                if(read===suitRead)document.getElementById('status').textContent='Choose a 32-part Model Lab explorer JSON under 1 MB. Suit unchanged.';
+            }
+        };
         function surveySuit() {
             const pilot = new THREE.Group();
             const box = new THREE.BoxGeometry();
@@ -1104,6 +1163,29 @@
                 group.position.set(x,y,0);
                 pilot.add(group);
                 return group;
+            }
+            if(customSuit){
+                // Model Lab and the survey pilot face +Z. Place the boot soles at local y=-1.
+                const scale=1/1.24,parts=customSuit.parts;
+                function group(indices,x=0,y=0){
+                    const boxes=[];
+                    function add({geometry:g,position:p,material},parent={x:0,y:0,z:0}){
+                        boxes.push([material.color,g.width*scale,g.height*scale,g.depth*scale,
+                            (p.x+parent.x-x)*scale,(p.y+parent.y-y)*scale,(p.z+parent.z)*scale]);
+                    }
+                    for(const i of indices){
+                        add(parts[i]);
+                        if(i===1)add(parts[i].children[0],parts[i].position);
+                    }
+                    return panels(boxes,x*scale,y*scale);
+                }
+                group([0,1,4,5,6,7,8,9,10,18,19,20,28,29,30]);
+                pilot.limbs=[11,21].map((i,j)=>({
+                    arm:group([2+j,i+4,i+5,i+6],j ? .5 : -.5,.3),
+                    leg:group([i,i+1,i+2,i+3],j ? .175 : -.175,-.54)
+                }));
+                pilot.phase=0;
+                return pilot;
             }
             // Sky Realms joint layout, facing +Z to match the ground movement heading.
             panels([
