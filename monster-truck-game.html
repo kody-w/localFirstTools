@@ -588,7 +588,7 @@
         #gameCanvas { height:100dvh; width:auto; max-width:100%; object-fit:contain }
         .overlay { overflow-y:auto; justify-content:safe center; background:#101416b5; touch-action:pan-y }
         #mainMenu .menu-container { background:#101416ee; border:1px solid #ffffff36;
-            border-top:5px solid #ff5b32; border-radius:4px; width:min(460px,94vw); padding:22px; }
+            border-top:5px solid #ff5b32; border-radius:4px; width:min(460px,94vw); padding:22px; max-height:96dvh; overflow:auto }
         #mainMenu .menu-title { font:1000 italic clamp(30px,5.8vh,54px)/.98 system-ui;
             color:#fff5da; letter-spacing:-.04em; margin:0 0 14px; }
         #mainMenu .menu-subtitle { color:#ffc474; margin:0; font:700 13px monospace; letter-spacing:.12em }
@@ -718,6 +718,7 @@
             </div>
 
             <button class="menu-button" id="startButton">Start Game</button>
+            <button class="menu-button secondary" id="dailyButton">Daily Sprint · 1 km</button>
             <button class="menu-button secondary" id="helpButton">How to Play</button>
             <button class="menu-button secondary" id="statsButton">Statistics</button>
         </div>
@@ -1111,7 +1112,46 @@
             render();
         }
 
-        function startGame() {
+        let sprintDate = '', courseState = 0, nextRow = 0, dailyBest = Infinity;
+        const dailyKey = 'mayhem:daily:v1';
+        function courseRandom() {
+            courseState = (courseState + 0x6D2B79F5) >>> 0;
+            let t = Math.imul(courseState ^ (courseState >>> 15), 1 | courseState);
+            t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        }
+
+        function sprintRow() {
+            const lane = Math.floor(courseRandom()*3);
+            const laneX = index => canvas.width/2 + (index-1)*(road.width-110)/3;
+            spawnObstacle(courseRandom);
+            const obstacle = obstacles.at(-1);
+            obstacle.x = laneX(lane);
+            obstacle.skid = (courseRandom()-.5)*100;
+            const reward = laneX((lane + 1 + Math.floor(courseRandom()*2)) % 3);
+            if (courseRandom() < .15) {
+                spawnPowerup(courseRandom);
+                powerups.at(-1).x = reward;
+            } else {
+                spawnCollectible(courseRandom);
+                collectibles.at(-1).x = reward;
+            }
+            nextRow += 22 + Math.floor(courseRandom()*15);
+        }
+
+        function startGame(date = '') {
+            sprintDate = date;
+            hudElements.score.previousElementSibling.textContent = date ? 'Time' : 'Score';
+            hudElements.highScore.previousElementSibling.textContent = date ? 'Daily Best' : 'High Score';
+            if (sprintDate) {
+                courseState = Number(date.replaceAll('-',''));
+                nextRow = 0;
+                dailyBest = Infinity;
+                try {
+                    const record = JSON.parse(localStorage.getItem(dailyKey));
+                    if (record?.date === date && Number.isFinite(record.time) && record.time > 0) dailyBest = record.time;
+                } catch {}
+            }
             // Initialize audio on first user interaction (required by browser autoplay policy)
             initAudio();
 
@@ -1180,7 +1220,7 @@
         }
 
         function restartGame() {
-            startGame();
+            startGame(sprintDate);
         }
 
         function gameOver() {
@@ -1192,7 +1232,7 @@
             gameData.totalGames++;
             gameData.totalDistance += Math.floor(distance);
 
-            if (score > gameData.highScore) {
+            if (!sprintDate && score > gameData.highScore) {
                 gameData.highScore = score;
                 highScore = score;
             }
@@ -1200,22 +1240,31 @@
             saveData();
 
             // Show game over stats
+            const finished = sprintDate && distance >= 1000;
+            const seconds = raceTime/1000;
+            const improved = finished && seconds < dailyBest;
+            if (improved) {
+                dailyBest = seconds;
+                try { localStorage.setItem(dailyKey, JSON.stringify({date:sprintDate,time:seconds})); } catch {}
+            }
+            document.getElementById('gameOverTitle').textContent = finished ? (improved ? 'DAILY BEST' : 'FINISH') : 'GAME OVER';
+            document.getElementById('playAgainButton').textContent = sprintDate ? 'Retry ' + sprintDate : 'Play Again';
             const statsHTML = `
                 <div class="stat-item">
                     <div class="stat-label">Final Score</div>
                     <div class="stat-value">${score}</div>
                 </div>
                 <div class="stat-item">
-                    <div class="stat-label">High Score</div>
-                    <div class="stat-value">${highScore}</div>
+                    <div class="stat-label">${sprintDate ? 'Daily Best' : 'High Score'}</div>
+                    <div class="stat-value">${sprintDate ? (dailyBest < Infinity ? dailyBest.toFixed(2)+'s' : '—') : highScore}</div>
                 </div>
                 <div class="stat-item">
                     <div class="stat-label">Distance</div>
                     <div class="stat-value">${Math.floor(distance)}m</div>
                 </div>
                 <div class="stat-item">
-                    <div class="stat-label">Level Reached</div>
-                    <div class="stat-value">${level}</div>
+                    <div class="stat-label">${sprintDate ? 'Time' : 'Level Reached'}</div>
+                    <div class="stat-value">${sprintDate ? seconds.toFixed(2)+'s' : level}</div>
                 </div>
             `;
 
@@ -1225,21 +1274,22 @@
             activeFocusTrap = trapFocus(gameOverMenu);
 
             // Announce to screen reader
+            if (sprintDate) return announceToScreenReader(`${finished ? 'Finish' : 'Sprint ended'} in ${seconds.toFixed(2)} seconds. ${improved ? 'New daily best.' : ''}`);
             const isHighScore = score >= highScore ? ' New high score!' : '';
             announceToScreenReader(`Game over. Final score: ${score}.${isHighScore} Press Tab to navigate options.`);
         }
 
         // ============= GAME OBJECTS =============
-        function spawnObstacle() {
+        function spawnObstacle(random = Math.random) {
             const roadCenter = canvas.width / 2;
             const roadLeft = roadCenter - road.width / 2 + 60;
             const roadRight = roadCenter + road.width / 2 - 60;
 
             const types = ['barrier', 'oil', 'boulder'];
-            const type = types[Math.floor(Math.random() * types.length)];
+            const type = types[Math.floor(random() * types.length)];
 
             const obstacle = {
-                x: roadLeft + Math.random() * (roadRight - roadLeft),
+                x: roadLeft + random() * (roadRight - roadLeft),
                 y: -50,
                 type: type,
                 hit: false
@@ -1266,32 +1316,32 @@
             obstacles.push(obstacle);
         }
 
-        function spawnCollectible() {
+        function spawnCollectible(random = Math.random) {
             const roadCenter = canvas.width / 2;
             const roadLeft = roadCenter - road.width / 2 + 40;
             const roadRight = roadCenter + road.width / 2 - 40;
 
             collectibles.push({
-                x: roadLeft + Math.random() * (roadRight - roadLeft),
+                x: roadLeft + random() * (roadRight - roadLeft),
                 y: -50,
                 width: 30,
                 height: 30,
                 value: 10,
                 collected: false,
-                bobOffset: Math.random() * Math.PI * 2
+                bobOffset: random() * Math.PI * 2
             });
         }
 
-        function spawnPowerup() {
+        function spawnPowerup(random = Math.random) {
             const roadCenter = canvas.width / 2;
             const roadLeft = roadCenter - road.width / 2 + 40;
             const roadRight = roadCenter + road.width / 2 - 40;
 
             const types = ['shield', 'magnet', 'slowmo', 'double'];
-            const type = types[Math.floor(Math.random() * types.length)];
+            const type = types[Math.floor(random() * types.length)];
 
             powerups.push({
-                x: roadLeft + Math.random() * (roadRight - roadLeft),
+                x: roadLeft + random() * (roadRight - roadLeft),
                 y: -50,
                 width: 35,
                 height: 35,
@@ -1610,6 +1660,10 @@
 
             // Update distance and level
             distance += truck.speed * 0.1;
+            if (sprintDate && distance >= 1000) {
+                distance = 1000;
+                return gameOver();
+            }
             const newLevel = Math.floor(distance / CONFIG.LEVEL_DISTANCE) + 1;
             if (newLevel > level) {
                 level = newLevel;
@@ -1684,9 +1738,13 @@
 
             // Spawn objects
             const spawnRate = activePowerup === 'slowmo' ? 0.5 : 1;
-            if (Math.random() < 0.02 * difficulty * spawnRate) spawnObstacle();
-            if (Math.random() < 0.03 * spawnRate) spawnCollectible();
-            if (Math.random() < 0.005 * spawnRate) spawnPowerup();
+            if (sprintDate) {
+                if (distance >= nextRow) sprintRow();
+            } else {
+                if (Math.random() < 0.02 * difficulty * spawnRate) spawnObstacle();
+                if (Math.random() < 0.03 * spawnRate) spawnCollectible();
+                if (Math.random() < 0.005 * spawnRate) spawnPowerup();
+            }
 
             // Update obstacles
             const obstacleSpeed = activePowerup === 'slowmo' ? truck.speed * 0.5 : truck.speed;
@@ -1726,7 +1784,7 @@
 
                         if (obs.type === 'oil') {
                             // Oil slick effect - random movement
-                            truck.targetX += (Math.random() - 0.5) * 100;
+                            truck.targetX += obs.skid ?? (Math.random() - 0.5) * 100;
                         }
 
                         truck.invulnerable = true;
@@ -2126,9 +2184,9 @@
 
         function updateHUD() {
             // Use cached DOM references for performance
-            hudElements.score.textContent = score;
-            hudElements.highScore.textContent = highScore;
-            hudElements.distance.textContent = Math.floor(distance) + 'm';
+            hudElements.score.textContent = sprintDate ? (raceTime/1000).toFixed(2)+'s' : score;
+            hudElements.highScore.textContent = sprintDate ? (dailyBest < Infinity ? dailyBest.toFixed(2)+'s' : '—') : highScore;
+            hudElements.distance.textContent = sprintDate ? `${Math.ceil(1000-distance)}m left` : Math.floor(distance) + 'm';
             hudElements.level.textContent = level;
 
             // Announce score milestones for screen reader users
@@ -2456,7 +2514,8 @@
         }
 
         // ============= EVENT LISTENERS =============
-        document.getElementById('startButton').addEventListener('click', startGame);
+        document.getElementById('startButton').addEventListener('click', () => startGame());
+        document.getElementById('dailyButton').addEventListener('click', () => startGame(new Date().toISOString().slice(0,10)));
         document.getElementById('resumeButton').addEventListener('click', resumeGame);
         document.getElementById('restartButton').addEventListener('click', restartGame);
         document.getElementById('playAgainButton').addEventListener('click', restartGame);
@@ -2521,6 +2580,7 @@
                     settings: gameData.settings
                 };
                 highScore = 0;
+                try { localStorage.removeItem(dailyKey); } catch {}
                 saveData();
                 updateStatsDisplay();
                 updateHighScoreDisplay();
