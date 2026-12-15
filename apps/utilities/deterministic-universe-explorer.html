@@ -77,6 +77,7 @@
         #trail-distance { color:#90ffff }
         #survey-status { color:#ffadf4; white-space:pre-line }
         #survey-toggle { pointer-events:auto; width:auto }
+        #survey-card { pointer-events:auto; width:auto; color:#ffcf77; border-color:#ffcf77 }
         @media (pointer:coarse) {
             #instructions { bottom:64px!important; box-sizing:border-box; padding:0 14px 0 145px; text-align:right!important }
             #instructions .keyboard-help { display:none }
@@ -182,6 +183,7 @@
         <span id="ground-coords"></span>
         <button id="save-spot" style="pointer-events:auto;width:auto">Save waypoint</button>
         <button id="survey-toggle">Start survey</button>
+        <button id="survey-card" hidden>Field map PNG</button>
         <button id="ground-view">First person</button>
         <button id="walk-pad" aria-label="Drag to walk">Walk<span></span></button>
         <div class="keyboard-help">WASD or left stick to move · Mouse or right stick to look<br>V or Y for view · ESC for menu · B for orbit</div>
@@ -1189,7 +1191,9 @@
             new THREE.MeshBasicMaterial({color:0xff8eef,transparent:true,opacity:.78,depthWrite:false}));
         surveyMarker.add(signal);
         let surveySites=[], siteIndex=0;
+        const surveyCard=document.getElementById('survey-card');
         function resetSurvey(){
+            surveyCard.hidden=true;
             surveySites=[];
             siteIndex=0;
             surveyMarker.visible=false;
@@ -1229,7 +1233,69 @@
             surveyMarker.visible=false;
             surveyStatus.textContent=`Survey complete\nRelief ${relief.toFixed(1)}m\n${heights.filter(h=>h<STATE.waterLevel).length}/4 submerged`;
             surveyToggle.textContent='Repeat survey';
+            surveyCard.hidden=false;
         }
+        surveyCard.onclick=()=>{
+            if(siteIndex!==4)return;
+            const canvas=document.createElement('canvas');
+            canvas.width=1200;canvas.height=800;
+            const c=canvas.getContext('2d');
+            c.fillStyle='#061522';c.fillRect(0,0,1200,800);
+            const home=surveySites[3],opposite=surveySites[1];
+            const cx=(home.x+opposite.x)/2,cz=(home.z+opposite.z)/2;
+            const size=640,step=160/size;
+            const heights=new Float32Array(size*size);
+            let low=Infinity,high=-Infinity;
+            for(let i=0;i<heights.length;i++){
+                const x=cx+(i%size-size/2)*step,z=cz+(Math.floor(i/size)-size/2)*step;
+                if(Math.abs(x)>9999||Math.abs(z)>9999){heights[i]=NaN;continue}
+                const h=STATE.surfaceHeightFn(x,z);
+                heights[i]=h;low=Math.min(low,h);high=Math.max(high,h);
+            }
+            const pixels=c.createImageData(size,size);
+            const interval=Math.max(1,Math.ceil((high-low)/16));
+            for(let i=0;i<heights.length;i++){
+                const h=heights[i];
+                if(!Number.isFinite(h))continue;
+                const left=i%size?heights[i-1]:h,up=i>=size?heights[i-size]:h;
+                const band=Math.floor(h/interval);
+                const line=Math.floor(left/interval)!==band||Math.floor(up/interval)!==band;
+                const t=(h-low)/(high-low||1),sea=h<STATE.waterLevel;
+                const shade=line ? .42 : 1;
+                pixels.data[4*i]=(sea?15:28+188*t*t)*shade;
+                pixels.data[4*i+1]=(sea?80:87+112*t)*shade;
+                pixels.data[4*i+2]=(sea?157:102+49*t)*shade;
+                pixels.data[4*i+3]=255;
+            }
+            c.putImageData(pixels,48,96);
+            function label(text,x,y,size,color='#e0f6ff',width=1152-x){
+                c.font=`bold ${size}px monospace`;c.fillStyle=color;
+                c.fillText(text,x,y,width);
+            }
+            label('SURFACE SURVEY  /  '+STATE.currentPlanet.name,48,61,36,'#e0f6ff',640);
+            label(`SEED ${STATE.seed}  /  ${STATE.currentPlanet.type}`,734,61,21,'#7dfaff');
+            const points=surveySites.map(({x,z})=>[368+(x-cx)/step,416+(z-cz)/step]);
+            c.beginPath();
+            for(const [x,y] of points)c.lineTo(x,y);
+            c.closePath();c.strokeStyle='#fff';c.lineWidth=3;c.setLineDash([9,8]);c.stroke();
+            label('SAMPLE ELEVATIONS',734,130,24,'#7dfaff');
+            surveySites.forEach(({x,z,height},i)=>{
+                const [px,py]=points[i],ink=i===3?'#ffcf77':'#ffadf4';
+                c.beginPath();c.arc(px,py,23,0,2*Math.PI);c.fillStyle='#061522';c.fill();
+                label(i===3?'H':String(i+1),px-8,py+9,26,ink);
+                label(`${i===3?'HOME':'SITE '+(i+1)}   ${height.toFixed(2)} m`,734,191+i*97,25,ink);
+                label(`X ${x}   Z ${z}${height<STATE.waterLevel?'   SUBMERGED':''}`,734,224+i*97,18);
+            });
+            label(`Contour interval: ${interval} m`,734,605,21);
+            label('Blue: submerged terrain',734,641,19);
+            label('Dashed: survey circuit',734,676,19);
+            label('160 m across  /  +X right  /  +Z down',48,774,19);
+            label(locationHash().split('/at/')[0]+`/at/${home.x},${home.z}`,734,735,18,'#7dfaff');
+            const link=document.createElement('a');
+            link.download=`survey-${STATE.seed}-${STATE.currentPlanet.name}-${home.x}-${home.z}.png`;
+            link.href=canvas.toDataURL('image/png');
+            link.click();
+        };
         function updateTrail(){
             const {x,z}=STATE.player.position;
             if(surveyMarker.visible)surveyArrival(x,z);
