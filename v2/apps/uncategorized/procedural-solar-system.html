@@ -46,6 +46,9 @@
         #atlas-readout { display:block; margin:10px; font:14px monospace }
         #forecast { display:block; width:100%; margin:8px 0; accent-color:#80e5ff }
         #forecast-controls { margin:10px auto; font-size:14px }
+        #day-chart { display:block; position:static; width:100%; height:88px; margin:8px auto;
+            border-radius:8px; cursor:crosshair; pointer-events:auto; touch-action:pan-y }
+        #day-summary { display:block; margin:6px 0; color:#bee2f3; font-variant-numeric:tabular-nums }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -983,7 +986,10 @@
         <p id="solar-elevation"></p>
         <div id="forecast-controls">
             <label for="forecast">Daylight forecast · <span id="forecast-time">Now</span></label>
+            <canvas id="day-chart" width="960" height="176" aria-hidden="true"></canvas>
             <input id="forecast" type="range" min="0" max="24" step=".01" value="0">
+            <span id="day-summary"></span>
+            <button id="day-peak" class="secondary">Highest sun</button>
             <button id="sunrise" class="secondary">Next sunrise</button>
             <button id="sunset" class="secondary">Next sunset</button>
             <button id="forecast-now" class="secondary" hidden>Back to now</button>
@@ -1564,15 +1570,13 @@
         }
         forecast.oninput = ()=>setForecast(forecast.valueAsNumber);
         function findHorizon(rising) {
-            const normal = selectedNormal();
             const name = rising ? 'Sunrise' : 'Sunset';
             const step = Number(forecast.step);
             const start = Math.round(forecast.valueAsNumber/step);
-            forecastSun(start*step*60);
-            let above = normal.dot(localSun)>=0;
-            for (let tick=start+1;tick<=Math.round(forecast.max/step);tick++) {
-                forecastSun(tick*step*60);
-                const next = normal.dot(localSun)>=0;
+            updateSun();
+            let above = dayAngles[start]>=0;
+            for (let tick=start+1;tick<dayAngles.length;tick++) {
+                const next = dayAngles[tick]>=0;
                 if (above!==next && next===rising) {
                     setForecast(tick*step);
                     forecastEvent.textContent = `${name} · ${forecast.valueAsNumber.toFixed(2)} million years from now`;
@@ -1580,7 +1584,6 @@
                 }
                 above = next;
             }
-            updateSun();
             forecastEvent.textContent = `No ${name.toLowerCase()} left in this forecast.` + (start ? ' Try Back to now.' : '');
         }
         document.getElementById('sunrise').onclick = ()=>findHorizon(true);
@@ -1594,22 +1597,75 @@
             markChanged();
             setForecast(0);
         };
-        function forecastSun(steps) {
+        const spinAxis = new THREE.Vector3(0,1,0);
+        function forecastSun(steps, direction=localSun) {
             // Project the same nested orbits without advancing the simulation or its saves.
             const planet = planets.find(p=>p.mesh===focusedObject || p.mesh===focusedObject.parent);
             const angle = planet.angle+planet.speed*steps;
             const spin = planet.mesh.rotation.y+.005*steps;
-            const axis = new THREE.Vector3(0,1,0);
-            localSun.set(-Math.cos(angle)*planet.dist,0,-Math.sin(angle)*planet.dist).applyAxisAngle(axis,-spin);
+            direction.set(-Math.cos(angle)*planet.dist,0,-Math.sin(angle)*planet.dist).applyAxisAngle(spinAxis,-spin);
             if (planet.mesh!==focusedObject) {
                 const moon = planet.moons.find(m=>m.mesh===focusedObject);
                 const phase = moon.angle+moon.speed*steps;
-                localSun.x -= Math.cos(phase)*moon.dist;
-                localSun.z -= Math.sin(phase)*moon.dist;
-                localSun.applyAxisAngle(axis,-moon.mesh.rotation.y-.01*steps);
+                direction.x -= Math.cos(phase)*moon.dist;
+                direction.z -= Math.sin(phase)*moon.dist;
+                direction.applyAxisAngle(spinAxis,-moon.mesh.rotation.y-.01*steps);
             }
-            localSun.normalize();
+            return direction.normalize();
         }
+        const dayChart=document.getElementById('day-chart');
+        const daySummary=document.getElementById('day-summary');
+        const chartSun=new THREE.Vector3();
+        const dayAngles=new Float64Array(Math.round(forecast.max/forecast.step)+1);
+        let dayKey='';
+        let peakOffset=0;
+        function drawDayChart(normal){
+            const c=dayChart.getContext('2d'),w=dayChart.width,h=dayChart.height;
+            const span=Number(forecast.max),samples=dayAngles.length-1;
+            const key=[focusedObject.uuid,atlasX,atlasY,elapsedSimulatedYears].join(':');
+            if(dayKey!==key){
+                for(let i=0;i<=samples;i++){
+                    const light=normal.dot(forecastSun(i*forecast.step*60,chartSun));
+                    dayAngles[i]=Math.asin(THREE.MathUtils.clamp(light,-1,1));
+                }
+                dayKey=key;
+            }
+            let best=-Infinity,lit=0,previous;
+            c.fillStyle='#071222';
+            c.fillRect(0,0,w,h);
+            c.beginPath();
+            for(let i=0;i<=samples;i++){
+                const t=span*i/samples;
+                const altitude=dayAngles[i];
+                if(altitude>best){best=altitude;peakOffset=t}
+                if(i){
+                    if((previous>=0)===(altitude>=0))lit+=Number(altitude>=0);
+                    else lit+=Math.max(previous,altitude)/Math.abs(previous-altitude);
+                }
+                previous=altitude;
+                if(i%5!==0)continue;
+                const x=w*i/samples;
+                const y=h/2-altitude*(h-16)/Math.PI;
+                c.fillStyle=altitude>=0?'#98612c':'#285285';
+                c.fillRect(x,h/2,2,y-h/2);
+                c.lineTo(x,y);
+            }
+            c.strokeStyle='#d5edff';
+            c.lineWidth=3;
+            c.stroke();
+            c.fillStyle='#a7cde588';
+            c.fillRect(0,h/2-1,w,2);
+            c.fillStyle='#62fff4';
+            c.fillRect(Math.min(w-5,Math.max(0,w*forecast.valueAsNumber/span-2)),0,5,h);
+            const label=`Next ${span} million years · ${Math.round(100*lit/samples)}% daylight · Peak ${(best*180/Math.PI).toFixed(1)}° at +${peakOffset.toFixed(2)} Myr`;
+            if(daySummary.textContent!==label)daySummary.textContent=label;
+        }
+        document.getElementById('day-peak').onclick=()=>setForecast(peakOffset);
+        dayChart.onclick=e=>{
+            const r=dayChart.getBoundingClientRect();
+            forecast.value=(e.clientX-r.left)/r.width*Number(forecast.max);
+            setForecast(forecast.valueAsNumber);
+        };
         const shadeMap = document.createElement('canvas');
         shadeMap.width = 256;
         shadeMap.height = 128;
@@ -1632,7 +1688,9 @@
                 focusedObject.updateWorldMatrix(true,false);
                 focusedObject.worldToLocal(localSun).normalize();
             }
-            const angle = Math.asin(THREE.MathUtils.clamp(selectedNormal().dot(localSun),-1,1))*180/Math.PI;
+            const normal=selectedNormal();
+            const angle = Math.asin(THREE.MathUtils.clamp(normal.dot(localSun),-1,1))*180/Math.PI;
+            drawDayChart(normal);
             elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon`;
             if (!horizon.hidden) drawHorizon(angle);
             else if (nightVisible) paintAtlas();
