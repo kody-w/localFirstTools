@@ -1082,6 +1082,8 @@
         #lab #course-code { display:block; width:100%; height:40px; padding:6px; font:15px monospace }
         #lab-gap { color:#ffbc76 }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
+        #lab-model { width:100%; height:auto; transform:scaleY(-1); cursor:crosshair; touch-action:manipulation }
+        #lab-model-tools { text-align:center; margin:8px 0 }
         #lab-checkpoints button { display:flex; align-items:center; width:100%; gap:12px; text-align:left }
         #lab-history canvas { width:88px; height:88px; flex:none }
         #lab-history #checkpoint-map { width:min(100%,220px); height:auto }
@@ -1341,6 +1343,14 @@
                     <output id="course-info"></output>
                 </div>
                 <canvas width="400" height="400" id="lab-grid" tabindex="0" aria-label="Deck plan" aria-describedby="lab-help"></canvas>
+                <button type="button" id="lab-model-toggle" aria-pressed="false">Edit deck in 3D</button>
+                <div id="lab-model-tools" hidden>
+                    <canvas width="640" height="440" id="lab-model" tabindex="0" aria-label="3D deck editor" aria-describedby="lab-model-help"></canvas>
+                    <button type="button" id="lab-turn-left" aria-label="Rotate left">↶ 45°</button>
+                    <button type="button" id="lab-turn-right" aria-label="Rotate right">↷ 45°</button>
+                    <button type="button" id="lab-zoom" aria-pressed="false">Zoom to cursor</button>
+                    <p id="lab-model-help">Tap the floor to place. Arrow keys move on the original grid. Enter places, Delete erases.</p>
+                </div>
                 <div id="lab-route" hidden>
                     <label for="lab-time" id="lab-clock"></label>
                     <input type="range" id="lab-time" min="0" max="1" step="0.01" value="0">
@@ -8458,7 +8468,7 @@
             drawLayout(c,draft);
             if(courseTools.hidden)drawRoute(c);
             else drawCourse(c);
-            const editing=document.activeElement===grid;
+            const editing=document.activeElement===grid||!modelTools.hidden;
             if(editing){
                 c.lineWidth=2;
                 for(const [x,z] of courseTools.hidden?deckPoints(deckX,deckZ):[[deckX,deckZ]]){
@@ -8467,6 +8477,7 @@
                 }
                 c.lineWidth=1;
             }
+            if(!modelTools.hidden)drawModel();
             if(message===null)return;
             if(!courseTools.hidden){
                 document.getElementById('lab-status').textContent=message||`Course cursor: X ${deckX}, Z ${deckZ} · Delete undoes a point`;
@@ -8476,6 +8487,77 @@
             const hint=editing?`X ${deckX}, Z ${deckZ}: ${here?.type || 'empty'}`:'Cyan: spawn and first relay';
             document.getElementById('lab-status').textContent=message || `${draft.length} / 160  ·  ${hint}`;
         }
+        const modelTools=document.getElementById('lab-model-tools');
+        const modelCanvas=document.getElementById('lab-model');
+        const modelToggle=document.getElementById('lab-model-toggle');
+        const zoomButton=document.getElementById('lab-zoom');
+        let drawModel,modelTurn=0,modelZoom=false;
+        function createDeckModel(){
+            const {width,height}=modelCanvas;
+            const ctx=modelCanvas.getContext('2d'),image=ctx.createImageData(width,height);
+            const bytes=new Uint8Array(image.data.buffer);
+            const target=new THREE.WebGLRenderTarget(width,height);
+            target.texture.colorSpace=THREE.SRGBColorSpace;
+            const stage=new THREE.Scene();
+            stage.background=new THREE.Color(0x07101d);
+            const lens=new THREE.OrthographicCamera(-54,54,37.125,-37.125,.1,300);
+            const floorMap=new THREE.CanvasTexture(grid);
+            floorMap.colorSpace=THREE.SRGBColorSpace;
+            const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshBasicMaterial({map:floorMap}));
+            floor.rotation.x=-Math.PI/2;
+            const models=makeProjectors();
+            stage.add(floor,models,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
+            const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+            modelCanvas.onclick=e=>{
+                const rect=modelCanvas.getBoundingClientRect();
+                pointer.set(2*(e.clientX-rect.left)/rect.width-1,1-2*(e.clientY-rect.top)/rect.height);
+                ray.setFromCamera(pointer,lens);
+                const hit=ray.intersectObject(floor)[0];
+                if(!hit)return;
+                const x=4*Math.round(hit.point.x/4),z=4*Math.round(hit.point.z/4);
+                if(Math.hypot(x,z)>48)return;
+                deckX=x;deckZ=z;
+                stampDeck();
+            };
+            let lastDraft;
+            return ()=>{
+                if(lastDraft!==draft){
+                    configureProjectors(models,draft);
+                    lastDraft=draft;
+                }
+                floorMap.needsUpdate=true;
+                const angle=modelTurn*Math.PI/4,x=modelZoom?deckX:0,z=modelZoom?deckZ:0;
+                lens.zoom=modelZoom?3.5:1;
+                lens.updateProjectionMatrix();
+                lens.position.set(x+100*Math.sin(angle),76,z+100*Math.cos(angle));
+                lens.lookAt(x,0,z);
+                const previous=renderer.getRenderTarget();
+                try{
+                    renderer.setRenderTarget(target);
+                    renderer.render(stage,lens);
+                    renderer.readRenderTargetPixels(target,0,0,width,height,bytes);
+                    ctx.putImageData(image,0,0);
+                }finally{renderer.setRenderTarget(previous)}
+            };
+        }
+        modelToggle.onclick=()=>{
+            const active=modelTools.hidden;
+            if(active&&!drawModel)drawModel=createDeckModel();
+            modelTools.hidden=!active;
+            grid.style.display=active?'none':'';
+            modelToggle.setAttribute('aria-pressed',String(active));
+            modelToggle.textContent=active?'Back to flat grid':'Edit deck in 3D';
+            drawDeck();
+            (active?modelCanvas:grid).focus();
+        };
+        document.getElementById('lab-turn-left').onclick=()=>{modelTurn--;drawDeck()};
+        document.getElementById('lab-turn-right').onclick=()=>{modelTurn++;drawDeck()};
+        zoomButton.onclick=()=>{
+            modelZoom=!modelZoom;
+            zoomButton.setAttribute('aria-pressed',String(modelZoom));
+            zoomButton.textContent=modelZoom?'Fit deck':'Zoom to cursor';
+            drawDeck();
+        };
         lab.addEventListener('close',stopRoute);
         twinStages.forEach(addStage);
         document.addEventListener('visibilitychange',()=>{if(document.hidden)stopRoute()});
@@ -8508,7 +8590,7 @@
             changeDeck(next);
         }
         grid.onfocus=grid.onblur=()=>drawDeck();
-        grid.onkeydown=e=>{
+        modelCanvas.onkeydown=grid.onkeydown=e=>{
             if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Backspace','Delete'].includes(e.key))return;
             e.preventDefault();
             if(!e.key.startsWith('Arrow')){
@@ -8897,6 +8979,22 @@
             };
             return group;
         }
+        function configureProjectors(panels,items){
+            panels.visible=items.length>0;
+            panels.count=items.length;
+            if(!panels.visible)return;
+            const matrix=new THREE.Matrix4(),tint=new THREE.Color();
+            for(let i=0;i<items.length;i++){
+                const {x,z,type}=items[i];
+                const [w,h,d]={wall:[4,4,1],pillar:[1.5,7,1.5],cover:[3,1.4,2],enemy:[1,2,1]}[type];
+                panels.setMatrixAt(i,matrix.makeScale(w,h,d).setPosition(x,h/2,z));
+                panels.setColorAt(i,tint.set(colors[type]));
+            }
+            panels.instanceMatrix.needsUpdate=true;
+            panels.instanceColor.needsUpdate=true;
+            panels.computeBoundingSphere();
+            panels.buildBases();
+        }
         function beginLab(){
             elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
             chaseTime=0;
@@ -8922,18 +9020,7 @@
                 landmarks=makeProjectors();
                 scene.add(landmarks);
             }
-            landmarks.count=setup.items.length;
-            landmarks.visible=true;
-            for(let i=0;i<landmarks.count;i++){
-                const {x,z,type}=setup.items[i];
-                const [w,h,d]={wall:[4,4,1],pillar:[1.5,7,1.5],cover:[3,1.4,2],enemy:[1,2,1]}[type];
-                landmarks.setMatrixAt(i,new THREE.Matrix4().makeScale(w,h,d).setPosition(x,h/2,z));
-                landmarks.setColorAt(i,new THREE.Color(colors[type]));
-            }
-            landmarks.instanceMatrix.needsUpdate=true;
-            if(landmarks.instanceColor)landmarks.instanceColor.needsUpdate=true;
-            landmarks.computeBoundingSphere();
-            landmarks.buildBases();
+            configureProjectors(landmarks,setup.items);
         }
         function finishLab(){
             if(courseGuide)courseGuide.visible=false;
@@ -9441,7 +9528,7 @@
         function editCheckpoint(saved){
             sketchMode(false);
             changeDeck(saved.deck.items.map(item=>({...item})));
-            grid.focus();
+            (modelTools.hidden?grid:modelCanvas).focus();
             drawDeck(`Wave ${saved.wave} landmarks copied. Undo to restore your draft. Save setup to keep.`);
         }
         function clearCheckpointPreview(){
