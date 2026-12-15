@@ -1081,6 +1081,7 @@
         #course-pin[aria-pressed=true] { border-color:#62fff4; color:#62fff4 }
         #lab #course-code { display:block; width:100%; height:40px; padding:6px; font:15px monospace }
         #lab-gap { color:#ffbc76 }
+        #lab-contact { width:100%; height:40px; cursor:ew-resize; touch-action:manipulation }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
         #lab-model { width:100%; height:auto; transform:scaleY(-1); cursor:crosshair; touch-action:manipulation }
         #lab-model-tools { text-align:center; margin:8px 0 }
@@ -1370,6 +1371,9 @@
                         <div id="lab-alignment">
                             <label>Saved start (s) <input id="lab-offset" type="number" min="0" step="0.01" value="0"></label>
                             <div id="lab-gap"></div>
+                            <canvas id="lab-contact" width="880" height="68" aria-label="Comparison timeline. Cyan within 3 metres, amber outside. Tap to seek."></canvas>
+                            <div id="lab-contact-summary"></div>
+                            <button type="button" id="lab-loss" hidden>Loop longest separation</button>
                             <button type="button" id="lab-nearest" hidden>Closest pass</button>
                             <button type="button" id="lab-furthest" hidden>Largest gap</button>
                         </div>
@@ -7971,14 +7975,15 @@
         let sprintTrace=[];
         // Intersect the relative motion segment with the 3 m scoring sphere.
         let contacts=[];
-        function timeInside(a,b,seconds,offset,radius=3){
+        function timeInside(a,b,seconds,offset,radius=3,spans){
             function span(enter,exit){
                 if(exit<=enter)return 0;
                 if(offset!==undefined){
+                    spans??=contacts;
                     const start=offset+enter*seconds,end=offset+exit*seconds;
-                    const last=contacts.at(-1);
+                    const last=spans.at(-1);
                     if(last&&start<=last.end+1e-9)last.end=end;
-                    else contacts.push({start,end});
+                    else spans.push({start,end});
                 }
                 return seconds*(exit-enter);
             }
@@ -8167,21 +8172,51 @@
                     if(!furthest||gap>furthest.gap+1e-9)furthest={time,gap};
                 }
             }
-            let a=delta(0);
+            const spans=[];
+            let a=delta(0),together=0;
             test(0);
             for(let i=1;i<knots.length;i++){
                 const t=knots[i],b=delta(t),v=b.map((x,j)=>x-a[j]);
+                if(t>knots[i-1])together+=timeInside(a,b,t-knots[i-1],knots[i-1],3,spans);
                 const dot=p=>p.reduce((sum,x,j)=>sum+x*v[j],0);
                 const f=-dot(a)/dot(v);
                 if(f>0&&f<1)test(knots[i-1]+(t-knots[i-1])*f);
                 test(t);
                 a=b;
             }
-            return {nearest,furthest};
+            let cursor=0,loss=null;
+            for(const {start,end} of [...spans,{start:duration}]){
+                if(start>cursor&&(!loss||start-cursor>loss.end-loss.start+1e-9))loss={start:cursor,end:start};
+                cursor=end;
+            }
+            return {nearest,furthest,duration,spans,together,loss};
         }
+        const gapChart=document.getElementById('lab-contact');
+        let comparisonGaps=null;
+        gapChart.onclick=e=>{
+            const rect=gapChart.getBoundingClientRect();
+            stopRoute();
+            scrub.value=Math.min(Math.floor(comparisonGaps.duration*100)/100,
+                comparisonGaps.duration*(e.clientX-rect.left)/rect.width);
+            drawDeck(null);
+        };
         function refreshGaps(){
             const gaps=previewName==='File'&&previewRoute.length&&savedRoute.length?
                 routeGaps(previewRoute,savedRoute,offset.valueAsNumber):null;
+            comparisonGaps=gaps;
+            gapChart.hidden=!gaps?.duration;
+            document.getElementById('lab-contact-summary').textContent=gapChart.hidden?'':
+                `Cyan: within 3m for ${gaps.together.toFixed(2)} of ${gaps.duration.toFixed(2)}s · Amber: outside`;
+            const loop=document.getElementById('lab-loss');
+            loop.hidden=!gaps?.loss||gaps.loss.end-gaps.loss.start<.01;
+            if(!loop.hidden){
+                const {start,end}=gaps.loss;
+                loop.textContent=`Loop longest separation · ${(end-start).toFixed(2)}s`;
+                loop.onclick=()=>{
+                    setSegment(Math.floor(start*100+1e-9)/100,Math.min(Number(scrub.max),Math.ceil(end*100-1e-9)/100));
+                    playRoute.click();
+                };
+            }
             for(const [key,label] of [['nearest','Closest pass'],['furthest','Largest gap']]){
                 const button=document.getElementById('lab-'+key);
                 button.hidden=!gaps;
@@ -8264,6 +8299,7 @@
             if(previewName==='File' && savedRoute.length && compareRoute.checked){
                 const gap=document.getElementById('lab-gap');
                 const seconds=offset.valueAsNumber+Number(scrub.value);
+                if(!gapChart.hidden)paintContact(gapChart,Number(scrub.value),comparisonGaps.duration,comparisonGaps.spans,[]);
                 if(!Number.isFinite(seconds)||offset.valueAsNumber<0||seconds>Number(offset.max)){
                     gap.textContent=`Outside ${savedName} run (0–${Number(offset.max).toFixed(2)}s)`;
                 }else{
@@ -9792,14 +9828,17 @@
             reviewTime.oninput();
         };
         function drawContactChart(time){
-            const c=contactChart.getContext('2d'),w=contactChart.width;
-            const scale=w/Number(reviewTime.max);
+            paintContact(contactChart,time,Number(reviewTime.max),contacts,sprintLegs);
+        }
+        function paintContact(canvas,time,duration,spans,legs){
+            const c=canvas.getContext('2d'),w=canvas.width;
+            const scale=w/duration;
             c.clearRect(0,0,w,68);
             c.fillStyle='#ffab55';c.fillRect(0,12,w,44);
             c.fillStyle='#62fff4';
-            for(const {start,end} of contacts)c.fillRect(start*scale,12,(end-start)*scale,44);
+            for(const {start,end} of spans)c.fillRect(start*scale,12,(end-start)*scale,44);
             c.fillStyle='#06101d';
-            for(const {t} of sprintLegs)c.fillRect(t*scale-1,12,2,44);
+            for(const {t} of legs)c.fillRect(t*scale-1,12,2,44);
             const x=Math.max(4,Math.min(w-4,time*scale));
             c.fillRect(x-4,0,8,68);
             c.fillStyle='white';c.fillRect(x-2,0,4,68);
