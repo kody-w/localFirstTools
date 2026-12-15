@@ -484,6 +484,9 @@
             <p>Pick five islands in order. Tap a stop again to remove it. Return to Skyport is automatic.</p>
             <div id="flight-board"><canvas width="600" height="600" aria-hidden="true"></canvas></div>
             <p id="plan-summary" role="status"></p>
+            <button id="plan-short">Shortest</button>
+            <button id="plan-long">Longest</button>
+            <button id="plan-undo" disabled>Undo suggestion</button>
             <button id="plan-clear">Clear</button>
             <button id="plan-today">Today</button>
             <button id="copy-plan">Copy link</button>
@@ -2608,7 +2611,39 @@
                 target.dispose();
             }
         }
-        function drawPlan(){
+        const shortPlan=document.getElementById('plan-short'),longPlan=document.getElementById('plan-long');
+        const undoPlan=document.getElementById('plan-undo');
+        let routeTable,priorPlan=null;
+        function rankedFlights(){
+            // Rank the pace pilot's actual lines: each turn starts at ring entry, not the island centre.
+            const paths=[standardFlight];
+            for(let i=0;i<119;i++)paths.push(dailyFlight(new Date(i*86400000).toISOString().slice(0,10)));
+            return paths.map(path=>{
+                let x=0,z=0,length=0;
+                for(const [gx,,gz] of path){
+                    const dx=gx-x,dz=gz-z,d=Math.hypot(dx,dz);
+                    length+=d-9;
+                    x=gx-dx*9/d;z=gz-dz*9/d;
+                }
+                return {path,code:islandCode(path),length};
+            }).sort((a,b)=>a.length-b.length);
+        }
+        function drawPlan(keepUndo=false){
+            if(!keepUndo)priorPlan=null;
+            undoPlan.disabled=!priorPlan;
+            routeTable??=rankedFlights();
+            const prefix=plan.length<5?islandCode(plan):'';
+            const choices=routeTable.filter(item=>item.code.startsWith(prefix));
+            for(const [button,word,item] of [[shortPlan,'Shortest',choices[0]],[longPlan,'Longest',choices.at(-1)]]){
+                button.textContent=`${word}${prefix?' finish':''} · ${Math.round(item.length)}m`;
+                button.disabled=item.code===islandCode(plan)||(choices.length===1&&button===longPlan);
+                button.onclick=()=>{
+                    priorPlan=plan.slice();
+                    plan=item.path.slice(0,5);
+                    drawPlan(true);
+                    undoPlan.focus();
+                };
+            }
             const c=board.querySelector('canvas').getContext('2d');
             islandAtlas??=photographIslands();
             c.save();
@@ -2652,6 +2687,7 @@
             const summary=document.getElementById('plan-summary');
             if(!ready){
                 summary.textContent=`${plan.length}/5 stops · ${plan.length?plan.map(islandName).join(' → '):'Choose your first island'}`;
+                summary.textContent+=` · ${choices.length} ${choices.length===1?'route':'routes'} left`;
                 return;
             }
             // Every nonstandard permutation has exactly one date in the last 119 UTC days.
@@ -2666,7 +2702,19 @@
             }
             const cruise=buildFlightPacer('Cruise',0,stops).time,fast=buildFlightPacer('Boost',4,stops).time;
             summary.textContent=`${plannedDay?`Daily · ${plannedDay}`:'Standard'} · ${Math.round(cruise*42)}m · ${cruise.toFixed(2)}s cruise / ${fast.toFixed(2)}s boosted`;
+            summary.textContent+=` · Distance rank ${routeTable.findIndex(item=>item.code===code)+1}/120 (shortest first)`;
+            if(priorPlan?.length===5){
+                const previous=routeTable.find(item=>item.code===islandCode(priorPlan));
+                const delta=cruise-previous.length/42;
+                summary.textContent+=` · ${Math.abs(delta).toFixed(2)}s ${delta<0?'quicker':'longer'} at cruise`;
+            }
         }
+        undoPlan.onclick=()=>{
+            if(!priorPlan)return;
+            plan=priorPlan;
+            drawPlan();
+            (flyPlan.disabled?shortPlan:flyPlan).focus();
+        };
         for(const site of sites){
             const button=document.createElement('button');
             button.style.left=`${50+site[0]/6}%`;
