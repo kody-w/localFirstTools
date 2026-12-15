@@ -1069,6 +1069,8 @@
         #lab input { accent-color:#76faf3; width:17px; height:17px }
         #lab #lab-time { width:100%; cursor:ew-resize; margin:5px 0 }
         #lab #lab-offset { width:7em; height:32px; font:inherit }
+        #course-info { display:block; min-height:3em; font-variant-numeric:tabular-nums }
+        #course-tools button:disabled { opacity:.55; cursor:default }
         #lab-gap { color:#ffbc76 }
         #lab-grid { display:block; width:min(100%,38vh); height:auto; margin:10px auto; cursor:crosshair; touch-action:none }
         #lab [value="apply"] { background:#78f6df; color:#041325; font-weight:bold }
@@ -1299,6 +1301,17 @@
                         <option value="radial">Four-way rotation</option>
                     </select>
                 </label>
+                <button type="button" id="lab-sketch" aria-pressed="false">Draw a course</button>
+                <div id="course-tools" hidden>
+                    <p>Start at the cyan dot. Tap turns or use arrows and Enter. Repeat a point to wait one second.</p>
+                    <select id="course-pace" aria-label="Runner speed">
+                        <option value="6">6 m/s</option><option value="9">9 m/s</option><option value="12" selected>12 m/s</option>
+                    </select>
+                    <button type="button" id="course-back">Undo point</button>
+                    <button type="button" id="course-clear">Clear points</button>
+                    <button type="button" id="course-preview">Preview course</button>
+                    <output id="course-info"></output>
+                </div>
                 <canvas width="400" height="400" id="lab-grid" tabindex="0" aria-label="Deck plan" aria-describedby="lab-help"></canvas>
                 <div id="lab-route" hidden>
                     <label for="lab-time" id="lab-clock"></label>
@@ -7784,6 +7797,16 @@
         function fileLegs(duration){
             return Array.from({length:7},(_,i)=>({t:duration*(i/6),cue:`Part ${i+1}`}));
         }
+        function plotCourse(points,speed){
+            const route=[{t:0,p:[0,1.8,6]},{t:1,p:[0,1.8,6]}];
+            for(const [x,z] of points){
+                const {t,p}=route.at(-1);
+                route.push({t:t+(Math.hypot(x-p[0],z-p[2])/speed||1),p:[x,1.8,z]});
+            }
+            const end=route.at(-1);
+            route.push({t:end.t+1,p:end.p});
+            return route;
+        }
         let sprintTrace=[];
         // Intersect the relative motion segment with the 3 m scoring sphere.
         let contacts=[];
@@ -7971,7 +7994,7 @@
             document.getElementById('lab-guest').hidden=name!=='File';
             const duration=previewRoute.length?previewRoute.at(-1).t-previewRoute[0].t:0;
             document.getElementById('lab-race').hidden=duration<.1 || duration>180;
-            document.getElementById('lab-route').hidden=!previewRoute.length;
+            document.getElementById('lab-route').hidden=!courseTools.hidden||!previewRoute.length;
             if(previewRoute.length){
                 routeLengths=[0];
                 for(let i=1;i<previewRoute.length;i++){
@@ -8061,6 +8084,50 @@
             if(mapToggle.checked!==previous.map){mapToggle.checked=previous.map;refreshRoute()}
             drawDeck();
         }
+        const sketch=document.getElementById('lab-sketch');
+        const courseTools=document.getElementById('course-tools');
+        const coursePace=document.getElementById('course-pace');
+        const coursePreview=document.getElementById('course-preview');
+        const courseBack=document.getElementById('course-back');
+        const turns=[];
+        const plannedRoute=()=>plotCourse(turns,Number(coursePace.value));
+        function sketchMode(active){
+            stopRoute();
+            courseTools.hidden=!active;
+            sketch.setAttribute('aria-pressed',String(active));
+            sketch.textContent=active?'Back to landmarks':turns.length?'Edit course':'Draw a course';
+            document.getElementById('lab-route').hidden=active||!previewRoute.length;
+            grid.setAttribute('aria-describedby',active?'course-tools':'lab-help');
+            drawDeck();
+        }
+        sketch.onclick=()=>sketchMode(courseTools.hidden);
+        courseBack.onclick=()=>{turns.pop();drawDeck()};
+        document.getElementById('course-clear').onclick=()=>{turns.length=0;drawDeck()};
+        coursePace.onchange=()=>drawDeck();
+        coursePreview.onclick=()=>{
+            const frames=plannedRoute();
+            if(!turns.length||frames.at(-1).t>180)return;
+            showRoute(frames,'File');
+            sketchMode(false);
+            drawDeck('Course preview · Export to keep it or choose Time trial.');
+            document.getElementById('lab-race').focus();
+        };
+        function drawCourse(c){
+            const frames=plannedRoute(),duration=frames.at(-1).t;
+            courseBack.disabled=!turns.length;
+            coursePreview.disabled=!turns.length||duration>180;
+            document.getElementById('course-info').textContent=`${turns.length}/64 points · ${duration.toFixed(2)}s${duration>180?' · Limit 180s':''}`;
+            c.save();
+            c.lineWidth=3;c.strokeStyle='#ff9afa';c.beginPath();c.moveTo(200,224);
+            for(const [x,z] of turns)c.lineTo(200+x*4,200+z*4);
+            c.stroke();
+            c.fillStyle='#62fff4';c.beginPath();c.arc(200,224,6,0,Math.PI*2);c.fill();
+            turns.forEach(([x,z],i)=>{
+                c.fillStyle=i===turns.length-1?'#ffbc76':'#ff9afa';
+                c.beginPath();c.arc(200+x*4,200+z*4,5,0,Math.PI*2);c.fill();
+            });
+            c.restore();
+        }
         function drawDeck(message=''){
             document.getElementById('lab-undo').disabled=!undoDeck.length;
             document.getElementById('lab-redo').disabled=!redoDeck.length;
@@ -8077,17 +8144,22 @@
             for(const o of draft){
                 c.fillStyle=colors[o.type];c.fillRect(194+4*o.x,194+4*o.z,12,12);
             }
-            drawRoute(c);
+            if(courseTools.hidden)drawRoute(c);
+            else drawCourse(c);
             const editing=document.activeElement===grid;
             if(editing){
                 c.lineWidth=2;
-                for(const [x,z] of deckPoints(deckX,deckZ)){
+                for(const [x,z] of courseTools.hidden?deckPoints(deckX,deckZ):[[deckX,deckZ]]){
                     c.strokeStyle=x===deckX && z===deckZ?'#fff':'#ffbc76';
                     c.strokeRect(192+4*x,192+4*z,16,16);
                 }
                 c.lineWidth=1;
             }
             if(message===null)return;
+            if(!courseTools.hidden){
+                document.getElementById('lab-status').textContent=message||`Course cursor: X ${deckX}, Z ${deckZ} · Delete undoes a point`;
+                return;
+            }
             const here=draft.find(o=>Math.hypot(deckX-o.x,deckZ-o.z)<=2.9);
             const hint=editing?`X ${deckX}, Z ${deckZ}: ${here?.type || 'empty'}`:'Cyan: spawn and first relay';
             document.getElementById('lab-status').textContent=message || `${draft.length} / 160  ·  ${hint}`;
@@ -8102,11 +8174,17 @@
             deckX=deckZ=0;
             layout.value='single';
             refreshRoute();
+            sketchMode(false);
             undoDeck.length=redoDeck.length=0;
             drawDeck();
             lab.showModal();
         };
         function stampDeck(type=document.getElementById('lab-tool').value){
+            if(!courseTools.hidden){
+                if(turns.length>=64)return drawDeck('64 points reached. Undo to change the course.');
+                turns.push([deckX,deckZ]);
+                return drawDeck();
+            }
             const points=deckPoints(deckX,deckZ);
             const next=draft.filter(o=>!points.some(([x,z])=>Math.hypot(x-o.x,z-o.z)<=2.9));
             if(type!=='erase')for(const [x,z] of points)next.push({x,z,type});
@@ -8119,6 +8197,10 @@
             if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','Backspace','Delete'].includes(e.key))return;
             e.preventDefault();
             if(!e.key.startsWith('Arrow')){
+                if(!courseTools.hidden&&['Delete','Backspace'].includes(e.key)){
+                    if(!e.repeat)courseBack.click();
+                    return;
+                }
                 if(!e.repeat)stampDeck(['Delete','Backspace'].includes(e.key)?'erase':undefined);
                 return;
             }
@@ -8245,6 +8327,7 @@
                 return drawDeck('Invalid route or larger than 512 KB. Preview unchanged.');
             }
             showRoute(frames,'File',sky?0:data.startSeconds);
+            sketchMode(false);
             drawDeck(sky?`Sky Circuit · ${Math.round(sky.scale*100)}% scale · original timing. Saved runs unchanged.`:
                 'Preview only. Saved runs and deck unchanged.');
         }
