@@ -648,6 +648,7 @@
         #driveMap { display:block; width:100%; background:#101821; border-radius:6px }
         #driveMetres { width:100%; min-height:36px; accent-color:#6fffe5 }
         #driveReadout { display:block; font-size:13px }
+        #driveReview button,#driveSpeed { padding:8px; min-height:40px; background:#1d3541; color:#fff5da; border:1px solid #546275; border-radius:6px }
         @media(max-height:540px) {
             #garage,#garage-backup { display:none!important }
             #mainMenu .control-scheme-selector { margin:8px 0 }
@@ -809,6 +810,12 @@
                 <div id="driveReview" hidden>
                     <canvas id="driveMap" width="720" height="240" aria-label="Driving lines from start to finish. Left edge of road at top, right at bottom."></canvas>
                     <input id="driveMetres" type="range" min="0" max="1000" aria-label="Review distance in metres">
+                    <button id="drivePlay" type="button">Play</button>
+                    <button id="driveStart" type="button">From start</button>
+                    <select id="driveSpeed" aria-label="Replay speed">
+                        <option value=".25">¼×</option><option value=".5">½×</option>
+                        <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+                    </select>
                     <output id="driveReadout" for="driveMetres"></output>
                 </div>
                 <table>
@@ -1320,24 +1327,40 @@
         window.addEventListener('hashchange',readRaceLink);
         readRaceLink();
 
+        const drivePlay=document.getElementById('drivePlay');
+        const driveSpeed=document.getElementById('driveSpeed');
+        let driveFrame=null;
+        function pauseDrive(){
+            cancelAnimationFrame(driveFrame);
+            driveFrame=null;
+            drivePlay.textContent='Play';
+        }
+        document.getElementById('sectors').addEventListener('toggle',event=>{
+            if(!event.target.open)pauseDrive();
+        });
         function reviewDrive(index){
+            pauseDrive();
             const panel=document.getElementById('driveReview');
             panel.hidden=!validDrive(drive,raceTime/1000);
             if(panel.hidden)return;
             const slider=document.getElementById('driveMetres');
             const c=document.getElementById('driveMap').getContext('2d');
             const x=cm=>20+cm*.0068,y=lane=>120+lane*.085;
-            function line(frames,cm,color,width){
+            function line(frames,cm,color,width,at){
                 c.beginPath();
                 for(const [distance,lane] of frames)c.lineTo(x(distance),y(lane));
                 c.lineWidth=width;c.strokeStyle=color;c.stroke();
-                const tick=frames.findIndex(frame=>frame[0]>=cm);
+                const tick=at===undefined?frames.findIndex(frame=>frame[0]>=cm):Math.min(at,frames.length-1);
+                if(at!==undefined)cm=frames[tick][0];
                 c.fillStyle=color;c.beginPath();c.arc(x(cm),y(frames[tick][1]),width+4,0,Math.PI*2);c.fill();
                 return tick;
             }
-            slider.value=index*100+50;
-            slider.oninput=()=>{
-                const metres=slider.valueAsNumber,cm=metres*100;
+            const last=Math.max(drive.length,bestDrive?.length||0)-1;
+            let cursor=0,previous=0;
+            function draw(at){
+                const cm=at===undefined?slider.valueAsNumber*100:drive[Math.min(at,drive.length-1)][0];
+                const metres=cm/100;
+                if(at!==undefined)slider.value=Math.round(metres);
                 c.clearRect(0,0,720,240);
                 c.fillStyle='#1d3541';
                 c.fillRect(x(Math.min(9,Math.floor(metres/100))*10000),30,68,180);
@@ -1347,17 +1370,50 @@
                 c.fillStyle='#fff5da';c.font='bold 22px monospace';
                 c.fillText('LEFT',20,23);c.fillText('RIGHT',20,233);
                 c.fillRect(x(cm)-1,20,2,200);
-                const ghost=bestDrive&&line(bestDrive,cm,'#ff98ed',8);
-                const tick=line(drive,cm,'#6fffe5',4);
+                const ghost=bestDrive&&line(bestDrive,cm,'#ff98ed',8,at);
+                const tick=line(drive,cm,'#6fffe5',4,at);
+                if(at===undefined)cursor=tick;
                 let text=`${metres}m · You (mint) ${(tick/TARGET_FPS).toFixed(2)}s`;
-                if(bestDrive){
+                if(at!==undefined){
+                    text=`${(at/TARGET_FPS).toFixed(2)}s · You (mint) ${metres.toFixed(1)}m`;
+                    if(bestDrive){
+                        const gap=cm-bestDrive[ghost][0];
+                        const finishGap=drive.length-bestDrive.length;
+                        text+=` · ${rival?'Rival':'Prior best'} (pink) ${(bestDrive[ghost][0]/100).toFixed(1)}m · `+
+                            (at===last&&finishGap?`${(Math.abs(finishGap)/TARGET_FPS).toFixed(2)}s ${finishGap<0?'ahead':'behind'}`:
+                            gap?`${(Math.abs(gap)/100).toFixed(2)}m ${gap>0?'ahead':'behind'}`:'Even');
+                    }else if(bestSplits)text+=' · Split times only; no comparison line';
+                }else if(bestDrive){
                     const diff=tick-ghost;
                     text+=` · ${rival?'Rival':'Prior best'} (pink) ${(ghost/TARGET_FPS).toFixed(2)}s · `+
                         (diff?`${(Math.abs(diff)/TARGET_FPS).toFixed(2)}s ${diff<0?'ahead':'behind'}`:'Even');
                 }else if(bestSplits)text+=' · Split times only; no comparison line';
                 document.getElementById('driveReadout').textContent=text;
                 slider.setAttribute('aria-valuetext',text);
+            }
+            function advance(now){
+                if(gameState!=='gameover'||!document.getElementById('sectors').open||document.hidden)return pauseDrive();
+                cursor=Math.min(last,cursor+Math.max(0,now-previous)*TARGET_FPS*Number(driveSpeed.value)/1000);
+                previous=Math.max(previous,now);
+                draw(Math.floor(cursor));
+                if(cursor>=last)return pauseDrive();
+                driveFrame=requestAnimationFrame(advance);
+            }
+            drivePlay.onclick=()=>{
+                if(driveFrame!==null)return pauseDrive();
+                if(cursor>=last)cursor=0;
+                previous=performance.now();
+                drivePlay.textContent='Pause';
+                driveFrame=requestAnimationFrame(advance);
             };
+            document.getElementById('driveStart').onclick=()=>{
+                pauseDrive();
+                cursor=0;
+                draw(0);
+                drivePlay.click();
+            };
+            slider.value=index*100+50;
+            slider.oninput=()=>{pauseDrive();draw()};
             slider.oninput();
         }
         function showSectors() {
@@ -3216,6 +3272,7 @@
 
         // Auto-pause when tab becomes hidden (battery/UX improvement)
         document.addEventListener('visibilitychange', () => {
+            if(document.hidden)pauseDrive();
             if (document.hidden && gameState === 'playing') {
                 pauseGame();
             }
