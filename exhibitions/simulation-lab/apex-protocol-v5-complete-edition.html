@@ -1449,6 +1449,7 @@
                 <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
                 <div id="sprint-position" aria-live="off"></div>
                 <button type="button" id="sprint-miss" hidden></button>
+                <button type="button" id="sprint-setback" hidden></button>
                 <div>
                     <button type="button" id="sprint-play">Play</button>
                     <select id="sprint-speed" aria-label="Chase replay speed">
@@ -9345,13 +9346,13 @@
             chaseBest=null;
             restartGame();
         };
-        let traceLayer=null;
+        let traceLayer=null,priorTrace=null;
         function buildTraceLayer(canvas){
             const image=document.createElement('canvas');
             image.width=canvas.width;
             image.height=canvas.height;
             const c=image.getContext('2d');
-            const bounds=[...guestRoute,...sprintTrace];
+            const bounds=[...guestRoute,...sprintTrace,...(priorTrace||[])];
             const xs=bounds.map(({p})=>p[0]),zs=bounds.map(({p})=>p[2]);
             const left=Math.min(...xs)-4,top=Math.min(...zs)-4;
             const w=Math.max(...xs)+4-left,h=Math.max(...zs)+4-top;
@@ -9359,7 +9360,10 @@
             c.scale(canvas.width/canvas.clientWidth,canvas.height/canvas.clientHeight);
             c.translate((canvas.clientWidth-w*scale)/2-left*scale,(canvas.clientHeight-h*scale)/2-top*scale);
             c.scale(scale,scale);
-            for(const [frames,color,width] of [[guestRoute,'#ff9afa',5],[sprintTrace,'#62fff4',2]]){
+            const paths=[[guestRoute,'#ff9afa',5],[sprintTrace,'#62fff4',2]];
+            if(priorTrace)paths.splice(1,0,[priorTrace,'#ffcc72',3]);
+            for(const [frames,color,width] of paths){
+                c.setLineDash(frames===priorTrace?[6/scale,4/scale]:[]);
                 c.strokeStyle=color;c.lineWidth=width/scale;
                 c.beginPath();
                 for(const {p} of frames)c.lineTo(p[0],p[2]);
@@ -9387,7 +9391,14 @@
             c.lineWidth=2/scale;
             c.beginPath();c.arc(runner[0],runner[2],3,0,2*Math.PI);
             c.strokeStyle=gap<=3?'#62fff4':'#ffab55';c.stroke();
-            const text=`${t.toFixed(2)}s · You (cyan) · Runner (pink) · ${gap.toFixed(1)}m apart`;
+            let text=`${t.toFixed(2)}s · You (cyan) · Runner (pink) · ${gap.toFixed(1)}m apart`;
+            if(priorTrace){
+                const best=sampleRoute(priorTrace,t);
+                const previousGap=Math.hypot(...best.map((v,i)=>v-runner[i]));
+                c.strokeStyle='#ffcc72';
+                c.strokeRect(best[0]-6/scale,best[2]-6/scale,12/scale,12/scale);
+                text+=` · Prior best (gold) ${previousGap.toFixed(1)}m from runner`;
+            }
             document.getElementById('sprint-position').textContent=text;
             reviewTime.setAttribute('aria-valuetext',text);
         }
@@ -9398,6 +9409,10 @@
         function finishSprint(percent){
             stopSprintReplay();
             traceLayer=null;
+            priorTrace=null;
+            const setback=document.getElementById('sprint-setback');
+            setback.hidden=true;
+            setback.onclick=null;
             replayLeg=null;
             sprintLoop.disabled=true;
             sprintLoop.setAttribute('aria-pressed','false');
@@ -9454,8 +9469,28 @@
             if(guestRoute===drawnCourse){
                 const entries=pinnedCourses(),pinned=entries.find(item=>item.code===drawnCode);
                 if(pinned){
+                    priorTrace=courseGhost(pinned,total);
+                    if(priorTrace&&priorTrace.length===sprintTrace.length){
+                        let loss=.05,stamp=0;
+                        for(const [i,{t,p}] of sprintTrace.entries()){
+                            const runner=sampleRoute(guestRoute,t);
+                            const gap=pos=>Math.hypot(...pos.map((v,j)=>v-runner[j]));
+                            const diff=gap(p)-gap(priorTrace[i].p);
+                            if(diff>loss){loss=diff;stamp=t}
+                        }
+                        if(stamp){
+                            setback.hidden=false;
+                            setback.textContent=`Largest setback · ${loss.toFixed(1)}m farther from runner than best`;
+                            setback.onclick=()=>{
+                                const next=sprintLegs.findIndex(frame=>frame.t>stamp);
+                                chooseLeg((next<0?sprintLegs.length-1:next)-1);
+                                reviewTime.value=stamp;
+                                drawSprintTrace();
+                            };
+                        }
+                    }
                     const improved=pinned.best===null||percent>pinned.best;
-                    const capture=improved||(percent===pinned.best&&!courseGhost(pinned,total));
+                    const capture=improved||(percent===pinned.best&&!priorTrace);
                     chaseBest=Math.max(chaseBest,pinned.best??0);
                     if(capture){
                         pinned.best=percent;
