@@ -500,6 +500,7 @@
                             <option value="map">Overhead map</option>
                             <option value="chase">3D · Chase</option>
                             <option value="side">3D · Wing view</option>
+                            <option value="flyby">3D · Gate camera</option>
                         </select>
                         <canvas id="flight-film" width="560" height="350" aria-label="3D race replay" hidden></canvas>
                         <canvas id="flight-map" width="560" height="560" aria-label="Race paths from above, north up"></canvas>
@@ -1910,7 +1911,7 @@
             lapSectors.querySelector('p').textContent=!benchmark?(islandFlight?'Fly again to compare each leg.':'First sector record. Race your pink ghost next lap.'):
                 lost?`Most time lost: ${lost.toFixed(2)}s to ${leg}.`:'Matched or beat every reference sector.';
             lapSectors.hidden=false;
-            prepareRaceReview(reviewAt,times);
+            prepareRaceReview(reviewAt,times,benchmark);
             skyBreak.scrollTop=0;
         }
         let advanceReview=null;
@@ -1967,7 +1968,7 @@
                 frame();
                 timer=setTimeout(stopReview,10000);
                 recordFlightButton.textContent='Stop & save';
-                clipNote.textContent=reel?'Cutting six crossings at 1×. Pausing saves a partial reel.':
+                clipNote.textContent=reel?'Cutting crossings at 1×. Pausing saves a partial reel.':
                     'Recording replay only. Switch 3D views for a cut. Pausing saves.';
             }catch{
                 release();
@@ -2023,11 +2024,18 @@
                     if(!islandFlight){
                         renderGate((leg+1)%route.length,0,false);
                         groundFrame(Math.floor(24*leg/route.length),time);
-                        const side=mode==='side',angle=pilot.yaw+(side?1.32:0);
-                        behind.set(Math.sin(angle),side?.32:.54,Math.cos(angle));
-                        lens.position.copy(pilot.point).addScaledVector(behind,side?4.5:5.5);
+                        const side=mode==='side';
+                        if(mode==='flyby'){
+                            const angle=gate.rotation.y+1.05;
+                            behind.set(Math.sin(angle),.28,Math.cos(angle));
+                            lens.position.copy(gate.position).addScaledVector(behind,6);
+                        }else{
+                            const angle=pilot.yaw+(side?1.32:0);
+                            behind.set(Math.sin(angle),side?.32:.54,Math.cos(angle));
+                            lens.position.copy(pilot.point).addScaledVector(behind,side?4.5:5.5);
+                        }
                         lens.lookAt(pilot.point);
-                        if(!side)lens.rotateX(.17);
+                        if(mode==='chase')lens.rotateX(.17);
                     }else if(mode==='flyby'){
                         const [x,y,z]=flightPath[leg];
                         gate.position.set(x,y+22,z);
@@ -2077,7 +2085,25 @@
                 }
             };
         }
-        function prepareRaceReview(at,times){
+        function reelGates(times,benchmark){
+            const finish=times.length-1;
+            if(islandFlight)return times.map((_,i)=>i);
+            // Prefer time swings against a rival, then tight turns. Keep the finish and avoid repeated footage.
+            const turns=times.slice(0,-1).map((end,i)=>{
+                const [x,z]=route[i+1],[ax,az]=route[i],[bx,bz]=route[(i+2)%route.length];
+                const turn=1-Math.cos(Math.atan2(z-az,x-ax)-Math.atan2(bz-z,bx-x));
+                const swing=benchmark?Math.round(100*Math.abs(end-(times[i-1]??0)-benchmark[i]+(benchmark[i-1]??0))):0;
+                return {i,turn,swing};
+            }).sort((a,b)=>b.swing-a.swing||b.turn-a.turn);
+            const selected=[finish];
+            for(const {i} of turns){
+                const start=Math.max(0,times[i]-1.15);
+                if(selected.every(j=>Math.abs(start-Math.max(0,times[j]-(j===finish?1.5:1.15)))>=1.5))selected.push(i);
+                if(selected.length===6)break;
+            }
+            return selected.sort((a,b)=>a-b);
+        }
+        function prepareRaceReview(at,times,benchmark){
             const review=document.getElementById('flight-review');
             const scrub=document.getElementById('flight-scrub');
             const speed=document.getElementById('review-speed');
@@ -2089,7 +2115,9 @@
             view.hidden=false;
             view.options[2].textContent=islandFlight?'3D · Wing view':'3D · Trackside';
             view.value='map';
-            flightReel.hidden=!islandFlight||!clipType;
+            const cuts=reelGates(times,benchmark);
+            flightReel.hidden=!clipType;
+            flightReel.textContent=`Save ${cuts.length}-gate reel · ${cuts.length*1.5}s`;
             clipNote.textContent='';
             const track=islandFlight?flightTrack:lap.points;
             review.hidden=track.length<2;
@@ -2142,7 +2170,8 @@
             function draw(time,shot=null){
                 scrub.value=1000*time/duration;
                 const index=times.findIndex(end=>end>time);
-                leg.selectedIndex=index<0?times.length-1:index;
+                leg.selectedIndex=shot===null?(index<0?times.length-1:index):cuts[shot];
+                if(shot!==null)view.value=['chase','flyby','side'][shot%3];
                 c.clearRect(0,0,560,560);
                 c.font='bold 23px monospace';c.textAlign='center';
                 gates.forEach(([x,,z,r],i)=>{
@@ -2158,7 +2187,7 @@
                 c.canvas.hidden=!film.hidden;
                 if(!film.hidden){
                     if(!renderFlightFilm)renderFlightFilm=createFlightFilm(film);
-                    renderFlightFilm(shot===null?view.value:['chase','flyby','side'][shot%3],shot??leg.selectedIndex,time,pilotPose,referencePose);
+                    renderFlightFilm(view.value,leg.selectedIndex,time,pilotPose,referencePose);
                     if(flightClip?.recorder.state==='recording')flightClip.frame();
                 }
                 if(ghost)drawPath(other,ghost,'#ff98ed',9);
@@ -2188,7 +2217,7 @@
                 if(flightClip)return;
                 stopReview();
                 view.value='chase';
-                const starts=times.map((end,i)=>Math.max(0,end-(i===times.length-1?1.5:1.15)));
+                const starts=cuts.map(i=>Math.max(0,times[i]-(i===times.length-1?1.5:1.15)));
                 time=starts[0];
                 draw(time,0);
                 startClip(film,true);
@@ -2201,13 +2230,10 @@
                     if(now-last<1000/30)return;
                     last=now;
                     const elapsed=(now-start)/1000;
-                    const shot=Math.min(times.length-1,Math.floor(elapsed/1.5));
+                    const shot=Math.min(cuts.length-1,Math.floor(elapsed/1.5));
                     time=Math.min(duration,starts[shot]+elapsed-shot*1.5);
                     draw(time,shot);
-                    if(elapsed>=times.length*1.5){
-                        view.value='side';
-                        stopReview();
-                    }
+                    if(elapsed>=cuts.length*1.5)stopReview();
                 };
             };
             leg.onchange=()=>seek(times[leg.selectedIndex-1]??0);
