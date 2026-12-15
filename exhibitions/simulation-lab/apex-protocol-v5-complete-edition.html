@@ -1396,9 +1396,9 @@
                         Stay within 3 m from arena spawn. Only pinned courses keep a personal best.
                     </div>
                 </div>
-                <button type="button" id="lab-open-route">Preview Apex, Sky Circuit or Twin series JSON</button>
+                <button type="button" id="lab-open-route">Preview route JSON or Sky Realms race PNG</button>
                 <select id="sky-series" hidden aria-label="Preview a Skyport ghost"></select>
-                <input hidden type="file" id="lab-route-file" accept=".json,application/json">
+                <input hidden type="file" id="lab-route-file" accept=".json,application/json,.png,image/png">
                 <button type="button" id="lab-undo">Undo</button>
                 <button type="button" id="lab-redo">Redo</button>
                 <button type="button" id="lab-export">Export deck</button>
@@ -8873,6 +8873,7 @@
         function skyCircuitRoute(data){
             const {points,time,splits}=data;
             const custom=data.format==='sky-layout-v1';
+            const flight=data.format==='cloud-run-v1'||data.format==='cloud-daily-v1';
             let count=5;
             if(custom){
                 if(typeof data.course!=='string'||data.course.length>135||data.course.includes('#'))return null;
@@ -8885,14 +8886,16 @@
                !splits.every((t,i)=>Number.isFinite(t)&&t>(splits[i-1]??0)&&t<time)||
                !points.every((p,i)=>Array.isArray(p)&&(p.length===3||p.length===4)&&p.every(Number.isFinite)&&
                    (i?p[0]>points[i-1][0]:p[0]===0)&&Math.abs(p[1])<500&&Math.abs(p[2])<500&&
-                   (p[3]??3)>=3&&(p[3]??3)<=7)||points.at(-1)[0]!==time)return null;
+                   (flight?Math.abs(p[1])<=270&&Math.abs(p[2])<=270&&p[3]>=0&&p[3]<=100:
+                       (p[3]??3)>=3&&(p[3]??3)<=7))||points.at(-1)[0]!==time)return null;
             const [,x0,z0]=points[0];
-            const base=custom?.8:1;
+            // Project the flight onto the deck. A boosted 84 m/s becomes a runnable 10.5 m/s.
+            const base=flight?.125:custom?.8:1;
             const radius=Math.max(...points.map(([,x,z])=>Math.hypot((x-x0)*base,(z-z0)*base+6)));
             // Shrink around spawn only if the translated lap would leave the playable deck.
             const scale=radius<=48?base:42/Math.max(...points.map(([,x,z])=>Math.hypot(x-x0,z-z0)));
-            const frames=points.map(([t,x,z,y=3])=>({t,p:[(x-x0)*scale,1.8+(y-3),6+(z-z0)*scale]}));
-            return {frames,scale};
+            const frames=points.map(([t,x,z,y=3])=>({t,p:[(x-x0)*scale,flight?1.8:1.8+(y-3),6+(z-z0)*scale]}));
+            return {frames,scale,flight};
         }
         function validSkySeries(stages){
             return Array.isArray(stages)&&stages.length===twinStages.length&&stages.every((stage,i)=>
@@ -8932,16 +8935,37 @@
         document.getElementById('lab-chase').onclick=()=>{
             if(previewName==='File'&&previewRoute.length)startChase(previewRoute===drawnCourse?previewRoute.slice():previewRoute);
         };
+        async function skyCard(file){
+            const header=await file.slice(0,256*1024+64).arrayBuffer();
+            const view=new DataView(header),length=view.getUint32(33)+4;
+            if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                length+41>header.byteLength)return null;
+            const payload=new Uint8Array(header,37,length);
+            let crc=-1;
+            for(const byte of payload){
+                crc^=byte;
+                for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+            }
+            const key='tEXtSkyRealmsGhost\0',text=new TextDecoder().decode(payload);
+            if(view.getUint32(37+length)!==((crc^-1)>>>0)||!text.startsWith(key))return null;
+            const data=JSON.parse(text.slice(key.length));
+            return ['sky-circuit-v1','sky-layout-v1','cloud-run-v1','cloud-daily-v1'].includes(data?.format)?data:null;
+        }
         routeFile.onchange=async()=>{
             const [file]=routeFile.files;
             routeFile.value='';
             if(!file)return;
             const before=previewRoute;
             let data;
-            if(file.size<=768*1024){
+            const card=file.type==='image/png'||/\.png$/i.test(file.name);
+            if(card){
+                try{data=await skyCard(file)}catch{}
+            }else if(file.size<=768*1024){
                 try {data=JSON.parse(await file.text())} catch {}
             }
             if(!lab.open || before!==previewRoute)return;
+            if(card&&!data)return drawDeck('Use an original Sky Realms race PNG. Preview unchanged.');
             if(data?.format==='sky-twin-v1'){
                 const {stages}=data;
                 if(!validSkySeries(stages))return drawDeck('Incomplete Twin Circuit series. Preview unchanged.');
@@ -8959,11 +8983,11 @@
                 preview(0);
                 return;
             }
-            if(file.size>512*1024)return drawDeck('Use up to 512 KB per route or 768 KB per series. Preview unchanged.');
+            if(!card&&file.size>512*1024)return drawDeck('Use up to 512 KB per route or 768 KB per series. Preview unchanged.');
             previewRouteData(data);
         };
         function previewRouteData(data){
-            const sky=['sky-circuit-v1','sky-layout-v1'].includes(data?.format)?skyCircuitRoute(data):null;
+            const sky=['sky-circuit-v1','sky-layout-v1','cloud-run-v1','cloud-daily-v1'].includes(data?.format)?skyCircuitRoute(data):null;
             const frames=sky?sky.frames:Array.isArray(data)?data:data?.format==='stormline-route-v1'?data.frames:null;
             if(!validRoute(frames) || !Number.isFinite(frames.at(-1).t-frames[0].t)){
                 return drawDeck('Invalid route or larger than 512 KB. Preview unchanged.');
@@ -8974,7 +8998,7 @@
                 courseInput.value=data.course;
                 courseNote.textContent='Preview code to reopen the original layout instead of the recorded lap.';
             }
-            drawDeck(sky?`Sky Circuit · ${Math.round(sky.scale*100)}% scale · original timing. Saved runs unchanged.`:
+            drawDeck(sky?`${sky.flight?'Cloud Run · ground projection':'Sky Circuit'} · ${Number((sky.scale*100).toFixed(1))}% scale · original timing. Saved runs unchanged.`:
                 'Preview only. Saved runs and deck unchanged.');
         }
         document.getElementById('lab-legacy').onclick=()=>{
