@@ -22,6 +22,16 @@ body{overflow:hidden;background:#000;font-family:'Fira Code','Cascadia Code',Con
 #gl{position:fixed;top:0;left:0;width:100%;height:100%;cursor:crosshair}
 #panel{position:fixed;top:0;right:0;width:460px;height:100%;background:rgba(30,30,46,.95);display:flex;flex-direction:column;border-left:1px solid rgba(137,180,250,.15);transform:translateX(0);transition:transform .35s cubic-bezier(.4,0,.2,1);z-index:20;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 #panel.shut{transform:translateX(100%)}
+#panel{max-width:100vw}
+#reopen{position:fixed;top:12px;right:12px;padding:12px;background:#181825;color:#cdd6f4;border:1px solid #89b4fa;border-radius:6px;z-index:21}
+#panel:not(.shut) + #reopen{display:none}
+@media(max-width:600px){
+  #panel{height:50dvh;top:auto;bottom:0}
+  #tb button,#tb select{min-height:36px}
+  #toolbar-right{flex-wrap:wrap}
+  #overlay .keys{display:none}
+  #overlay h1{font-size:21px}
+}
 #tb{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid rgba(137,180,250,.12);flex-wrap:wrap}
 #tb button,#tb select{background:rgba(69,71,90,.6);color:#bac2de;border:1px solid rgba(137,180,250,.2);padding:4px 10px;font:11px inherit;border-radius:5px;cursor:pointer;white-space:nowrap;transition:all .15s}
 #tb button:hover,#tb select:hover{background:rgba(88,91,112,.7);border-color:rgba(137,180,250,.35)}
@@ -323,6 +333,7 @@ body{overflow:hidden;background:#000;font-family:'Fira Code','Cascadia Code',Con
 <div id="panel">
 <div id="tb">
 <button id="tog" title="Toggle editor [Tab]">◀ Hide</button>
+<button id="flight" title="Toggle automatic camera flight">Auto flight</button>
 <select id="presets">
 <option value="0">🏔️ Sunset Mountains</option>
 <option value="1">🌊 Ocean World</option>
@@ -354,6 +365,7 @@ body{overflow:hidden;background:#000;font-family:'Fira Code','Cascadia Code',Con
 <div id="compile-indicator">● compiling...</div>
 </div>
 </div>
+<button id="reopen">Show editor</button>
 <div id="overlay">
 <h1>◈ RAY MARCH STUDIO</h1>
 <div class="sub">Real-time procedural world renderer</div>
@@ -440,6 +452,7 @@ function compile(fragSrc) {
     return false;
   }
   if (prog) gl.deleteProgram(prog);
+  gl.deleteShader(fs);
   prog = pg; showErr('');
   gl.useProgram(prog);
   const aP = gl.getAttribLocation(prog, 'p');
@@ -909,12 +922,20 @@ void main(){
 
 // ===== CAMERA =====
 const cam = {x:0, y:8, z:-10, yaw:0, pitch:-.15};
-let autoFly = true, time = 0;
+let autoFly = stored.autoFly !== false, time = 0;
 const keys = {};
 let mDX = 0, mDY = 0, ptrLock = false;
 
 // Restore camera from storage
 if (stored.cam) { Object.assign(cam, stored.cam); }
+const flight = document.getElementById('flight');
+function setFlight(enabled) {
+  autoFly = enabled;
+  mDX = mDY = 0;
+  flight.textContent = enabled ? 'Stop flight' : 'Start flight';
+  document.getElementById('overlay').classList.add('hide');
+}
+flight.onclick = () => { setFlight(!autoFly); persistState(); };
 
 function camMat() {
   const sy = Math.sin(cam.yaw), cy = Math.cos(cam.yaw);
@@ -929,11 +950,29 @@ function camMat() {
 function updateCam(dt) {
   if (autoFly) {
     time += dt;
-    cam.z -= dt * 6;
-    cam.x = Math.sin(time * 0.06) * 25;
-    cam.yaw = Math.sin(time * 0.06) * 0.06 * 25 * Math.cos(time * 0.06) * 0.01;
-    cam.y = 10 + Math.sin(time * 0.1) * 2;
-    cam.pitch = .12 + Math.sin(time * 0.08) * .04;
+    if (curPreset === 3 || curPreset === 4 || curPreset === 2) {
+      // Orbit the sculpture, crater or alien landscape rather than flying past it.
+      const angle = time * (curPreset === 3 ? .2 : .08);
+      const radius = curPreset === 3 ? 8 : 27;
+      cam.x = (curPreset === 4 ? 15 : 0) + Math.sin(angle) * radius;
+      cam.z = (curPreset === 4 ? 10 : 0) + Math.cos(angle) * radius;
+      cam.y = (curPreset === 3 ? 4 : curPreset === 4 ? 18 : 14) + Math.sin(angle * 2);
+      cam.yaw = -angle;
+      cam.pitch = -Math.atan2(cam.y - (curPreset === 3 ? 1.5 : 6), radius);
+    } else if (curPreset === 5) {
+      // Keep to the aisle between the six-unit crystal columns.
+      cam.x = 3 + .7 * Math.sin(time * .5);
+      cam.y = 5 + Math.sin(time * .3);
+      cam.z = -time * 3;
+      cam.yaw = .15 * Math.sin(time * .35);
+      cam.pitch = .08 * Math.cos(time * .4);
+    } else {
+      cam.x = Math.sin(time * .06) * 25;
+      cam.z = -time * 6;
+      cam.yaw = .24 * Math.cos(time * .06);
+      cam.y = (curPreset === 1 ? 6 : 15) + Math.sin(time * .25);
+      cam.pitch = (curPreset === 1 ? -.16 : -.28) + Math.sin(time * .08) * .04;
+    }
     return;
   }
   time += dt;
@@ -952,6 +991,8 @@ function updateCam(dt) {
 
 // ===== INPUT =====
 document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea') && !e.ctrlKey && !e.metaKey) return;
+  if (e.target.matches('button, select') && ['Space','Enter','Tab'].includes(e.code)) return;
   keys[e.code] = true;
   if (e.code === 'Tab' && !e.ctrlKey) { e.preventDefault(); togglePanel(); }
   if (e.code === 'Space') e.preventDefault();
@@ -976,15 +1017,14 @@ document.addEventListener('mousemove', e => { if (ptrLock) { mDX += e.movementX;
 
 cv.addEventListener('click', () => {
   if (!ptrLock) {
-    cv.requestPointerLock();
-    autoFly = false;
-    document.getElementById('overlay').classList.add('hide');
+    setFlight(false);
+    cv.requestPointerLock?.()?.catch(() => {});
   }
 });
 document.addEventListener('pointerlockchange', () => {
   ptrLock = document.pointerLockElement === cv;
   if (!ptrLock) { for (const k in keys) keys[k] = false; }
-  if (!ptrLock && !autoFly) document.getElementById('overlay').classList.remove('hide');
+  if (!ptrLock) persistState();
 });
 
 // ===== EDITOR =====
@@ -1006,8 +1046,15 @@ function syncScroll() {
   lineNums.scrollTop = codeEl.scrollTop;
 }
 
-function loadPreset(i) {
+function loadPreset(i, initializing = false) {
+  clearTimeout(recompileTimer);
   curPreset = i;
+  time = 0;
+  setFlight(initializing ? autoFly : true);
+  if (initializing && !stored.cam) {
+    document.getElementById('overlay').classList.remove('hide');
+    setTimeout(() => document.getElementById('overlay').classList.add('hide'), 3500);
+  }
   codeEl.value = PRESETS[i];
   compile(PRESETS[i]);
   updateLineNums();
@@ -1054,6 +1101,7 @@ codeEl.addEventListener('keydown', e => {
 
 document.getElementById('presets').addEventListener('change', e => loadPreset(parseInt(e.target.value)));
 document.getElementById('tog').addEventListener('click', togglePanel);
+document.getElementById('reopen').addEventListener('click', togglePanel);
 document.getElementById('fs').addEventListener('click', () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen();
   else document.exitFullscreen();
@@ -1157,10 +1205,14 @@ document.getElementById('save-confirm').addEventListener('click', () => {
   // Find first empty slot or append
   let idx = slots.findIndex(s => !s);
   if (idx === -1 && slots.length < MAX_SLOTS) idx = slots.length;
-  if (idx === -1) idx = MAX_SLOTS - 1; // overwrite last
+  if (idx === -1) {
+    if (!confirm(`All slots full. Replace "${slots[MAX_SLOTS - 1].name}"?`)) return;
+    idx = MAX_SLOTS - 1;
+  }
   slots[idx] = {
     name: name,
     code: codeEl.value,
+    preset: curPreset,
     cam: {x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch},
     timestamp: Date.now()
   };
@@ -1178,10 +1230,18 @@ saveNameInput.addEventListener('keydown', e => {
 window.loadSlot = function(i) {
   const slots = getSlots();
   if (!slots[i]) return;
+  clearTimeout(recompileTimer);
+  if (PRESETS[slots[i].preset]) {
+    curPreset = slots[i].preset;
+    document.getElementById('presets').value = curPreset;
+  }
   codeEl.value = slots[i].code;
   compile(slots[i].code);
   updateLineNums();
-  if (slots[i].cam) Object.assign(cam, slots[i].cam);
+  if (slots[i].cam) {
+    Object.assign(cam, slots[i].cam);
+    setFlight(false);
+  }
   customCode = slots[i].code;
   closeSaveModal();
   persistState();
@@ -1201,6 +1261,7 @@ function persistState() {
   persistTimer = setTimeout(() => {
     const s = loadStore();
     s.preset = curPreset;
+    s.autoFly = autoFly;
     s.scale = scale;
     s.panelShut = panel.classList.contains('shut');
     s.cam = {x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch};
@@ -1222,11 +1283,12 @@ const infoCam = document.getElementById('info-cam');
 if (stored.panelShut) { panel.classList.add('shut'); document.getElementById('tog').textContent = '▶ Editor'; }
 document.getElementById('presets').value = curPreset;
 if (customCode) {
+  setFlight(autoFly);
   codeEl.value = customCode;
   compile(customCode);
   updateLineNums();
 } else {
-  loadPreset(curPreset);
+  loadPreset(curPreset, true);
 }
 
 // ===== RENDER LOOP =====
