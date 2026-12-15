@@ -1104,6 +1104,7 @@
         #sprint-splits .lost { color:#ffab55 }
         #sprint-splits .lost progress { accent-color:#ffab55 }
         #sprint-trace { display:block; width:100%; height:min(24vh,190px); margin:8px auto; background:#06101d }
+        #sprint-trace[hidden] { display:none }
         #sprint-time { width:100%; accent-color:#62fff4; cursor:ew-resize }
         #sprint-contact { display:block; width:100%; height:34px; cursor:crosshair; touch-action:manipulation }
         #sprint-position { font-size:13px; font-variant-numeric:tabular-nums }
@@ -1486,6 +1487,8 @@
                 <strong id="sprint-grade"></strong>
                 <div id="sprint-total"></div>
                 <canvas id="sprint-trace" width="880" height="380" aria-label="Your path in cyan and the runner in pink"></canvas>
+                <canvas id="sprint-film" width="640" height="440" style="width:100%;transform:scaleY(-1)" aria-label="3D race replay" hidden></canvas>
+                <button type="button" id="sprint-view" aria-pressed="false">Watch in 3D</button>
                 <canvas id="sprint-contact" width="880" height="68" aria-label="Chase timeline. Cyan within 3 metres, amber outside. Tap to seek."></canvas>
                 <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
                 <div id="sprint-position" aria-live="off"></div>
@@ -8618,22 +8621,40 @@
         }
         followButton.onclick=()=>{setFollow(!following);drawDeck()};
         let drawModel,modelTurn=0,modelZoom=false;
-        function createDeckModel(){
-            const {width,height}=modelCanvas;
-            const ctx=modelCanvas.getContext('2d'),image=ctx.createImageData(width,height);
+        function createReplayStage(canvas,surface){
+            const {width,height}=canvas;
+            const ctx=canvas.getContext('2d'),image=ctx.createImageData(width,height);
             const bytes=new Uint8Array(image.data.buffer);
             const target=new THREE.WebGLRenderTarget(width,height);
             target.texture.colorSpace=THREE.SRGBColorSpace;
             const stage=new THREE.Scene();
             stage.background=new THREE.Color(0x07101d);
-            const lens=new THREE.OrthographicCamera(-54,54,37.125,-37.125,.1,300);
-            const floorMap=new THREE.CanvasTexture(grid);
+            const lens=new THREE.OrthographicCamera(-54,54,37.125,-37.125,.1,500);
+            const floorMap=new THREE.CanvasTexture(surface);
             floorMap.colorSpace=THREE.SRGBColorSpace;
             const floor=new THREE.Mesh(new THREE.PlaneGeometry(100,100),new THREE.MeshBasicMaterial({map:floorMap}));
             floor.rotation.x=-Math.PI/2;
+            stage.add(floor,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
+            function render(centre,angle){
+                const {x,y,z}=centre;
+                lens.updateProjectionMatrix();
+                lens.position.set(x+180*Math.sin(angle),y+136.8,z+180*Math.cos(angle));
+                lens.lookAt(x,y,z);
+                const previous=renderer.getRenderTarget();
+                try{
+                    renderer.setRenderTarget(target);
+                    renderer.render(stage,lens);
+                    renderer.readRenderTargetPixels(target,0,0,width,height,bytes);
+                    ctx.putImageData(image,0,0);
+                }finally{renderer.setRenderTarget(previous)}
+            }
+            return {stage,lens,floor,floorMap,render};
+        }
+        function createDeckModel(){
+            const {stage,lens,floor,floorMap,render}=createReplayStage(modelCanvas,grid);
             const models=makeProjectors();
             const runner=makeRunner(),partner=makeRunner(true);
-            stage.add(floor,models,runner,partner,new THREE.HemisphereLight(0xffffff,0x88acdb,2));
+            stage.add(models,runner,partner);
             const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
             modelCanvas.onclick=e=>{
                 if(following)return;
@@ -8648,25 +8669,6 @@
                 stampDeck();
             };
             let lastDraft;
-            const motion=new WeakMap();
-            function placeRunner(rig,frames,{x,y,z,i,mix}){
-                if(!motion.has(frames)){
-                    const phases=[0],headings=[Math.PI];
-                    for(let j=1;j<frames.length;j++){
-                        const a=frames[j-1],b=frames[j],dt=b.t-a.t;
-                        const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],speed=Math.hypot(dx,dz)/dt;
-                        phases.push(phases[j-1]+dt*Math.min(15,speed*2.4));
-                        headings.push(speed>.05?Math.atan2(dx,dz):headings[j-1]);
-                    }
-                    motion.set(frames,{phases,headings});
-                }
-                const {phases,headings}=motion.get(frames);
-                const end=Math.min(i+1,frames.length-1);
-                rig.position.set(x,y-.8,z);
-                rig.rotation.y=headings[end];
-                rig.phase=THREE.MathUtils.lerp(phases[i],phases[end],mix);
-                rig.pose(frames[i],frames[end],0,null);
-            }
             const centre=new THREE.Vector3();
             return pose=>{
                 if(lastDraft!==draft){
@@ -8690,18 +8692,27 @@
                         lens.zoom=Math.min(7,74.25/(runner.position.distanceTo(partner.position)+5));
                     }
                 }
-                const {x,y,z}=centre;
-                lens.updateProjectionMatrix();
-                lens.position.set(x+100*Math.sin(angle),y+76,z+100*Math.cos(angle));
-                lens.lookAt(x,y,z);
-                const previous=renderer.getRenderTarget();
-                try{
-                    renderer.setRenderTarget(target);
-                    renderer.render(stage,lens);
-                    renderer.readRenderTargetPixels(target,0,0,width,height,bytes);
-                    ctx.putImageData(image,0,0);
-                }finally{renderer.setRenderTarget(previous)}
+                render(centre,angle);
             };
+        }
+        const motion=new WeakMap();
+        function placeRunner(rig,frames,{x,y,z,i,mix}){
+            if(!motion.has(frames)){
+                const phases=[0],headings=[Math.PI];
+                for(let j=1;j<frames.length;j++){
+                    const a=frames[j-1],b=frames[j],dt=b.t-a.t;
+                    const dx=b.p[0]-a.p[0],dz=b.p[2]-a.p[2],speed=Math.hypot(dx,dz)/dt;
+                    phases.push(phases[j-1]+dt*Math.min(15,speed*2.4));
+                    headings.push(speed>.05?Math.atan2(dx,dz):headings[j-1]);
+                }
+                motion.set(frames,{phases,headings});
+            }
+            const {phases,headings}=motion.get(frames);
+            const end=Math.min(i+1,frames.length-1);
+            rig.position.set(x,y-.8,z);
+            rig.rotation.y=headings[end];
+            rig.phase=THREE.MathUtils.lerp(phases[i],phases[end],mix);
+            rig.pose(frames[i],frames[end],0,null);
         }
         modelToggle.onclick=()=>{
             const active=modelTools.hidden;
@@ -9035,13 +9046,14 @@
             };
             return panels;
         }
-        function makeRunner(comparison=false){
+        function makeRunner(comparison=false,participant=false){
             const runner=new THREE.Group();
-            runner.name=comparison?'Saved run':'Stormline pace runner';
+            runner.name=participant?'Your run':comparison?'Saved run':'Stormline pace runner';
             const box=new THREE.BoxGeometry();
             const finish=new THREE.MeshBasicMaterial({transparent:true,depthWrite:false,opacity:0});
             const matrix=new THREE.Matrix4();
-            const shell=comparison?0xffbc76:0xff82e8, joint=comparison?0x994022:0x762fad, light=0xffebfd, trim=comparison?0xffed84:0x74ffff;
+            const shell=participant?0x62fff4:comparison?0xffbc76:0xff82e8;
+            const joint=participant?0x09667a:comparison?0x994022:0x762fad, light=0xffebfd, trim=comparison?0xffed84:0x74ffff;
             function panels(parts,x=0,y=0){
                 const mesh=new THREE.InstancedMesh(box,finish,parts.length);
                 parts.forEach(([color,w,h,d,px,py,pz],i)=>{
@@ -9926,6 +9938,63 @@
             restartGame();
         };
         let traceLayer=null,priorTrace=null;
+        const sprintFilm=document.getElementById('sprint-film');
+        const sprintView=document.getElementById('sprint-view');
+        let drawFilm;
+        sprintView.onclick=()=>{
+            sprintFilm.hidden=!sprintFilm.hidden;
+            document.getElementById('sprint-trace').hidden=!sprintFilm.hidden;
+            sprintView.setAttribute('aria-pressed',String(!sprintFilm.hidden));
+            sprintView.textContent=sprintFilm.hidden?'Watch in 3D':'Show overhead paths';
+            drawSprintTrace();
+        };
+        function createSprintFilm(){
+            const surface=document.createElement('canvas');
+            surface.width=surface.height=400;
+            const c=surface.getContext('2d');
+            const {stage,lens,floorMap,render}=createReplayStage(sprintFilm,surface);
+            const rigs=[makeRunner(),makeRunner(false,true),makeRunner(true)];
+            const circle=new THREE.Mesh(new THREE.RingGeometry(2.94,3,80),new THREE.MeshBasicMaterial());
+            circle.rotation.x=-Math.PI/2;
+            stage.add(...rigs,circle);
+            const centre=new THREE.Vector3(),bounds=new THREE.Box3();
+            let lastTrace;
+            return (time,gap)=>{
+                const paths=[guestRoute,sprintTrace,priorTrace];
+                if(lastTrace!==sprintTrace){
+                    lastTrace=sprintTrace;
+                    drawLayout(c,[]);
+                    paths.forEach((path,i)=>{
+                        if(!path)return;
+                        c.strokeStyle=['#ff9afa','#62fff4','#ffcc72'][i];
+                        c.lineWidth=i?1:3;
+                        c.beginPath();
+                        for(const {p} of path)c.lineTo(200+p[0]*4,200+p[2]*4);
+                        c.stroke();
+                    });
+                    floorMap.needsUpdate=true;
+                }
+                bounds.makeEmpty();
+                paths.forEach((path,index)=>{
+                    const rig=rigs[index];
+                    rig.visible=!!path;
+                    if(!path)return;
+                    let i=0;
+                    while(i+1<path.length&&path[i+1].t<=time)i++;
+                    const a=path[i],b=path[i+1]||a;
+                    const mix=a===b?0:(time-a.t)/(b.t-a.t);
+                    const [x,y,z]=sampleRoute(path,time);
+                    placeRunner(rig,path,{x,y,z,i,mix});
+                    bounds.expandByPoint(rig.position);
+                });
+                circle.position.copy(rigs[0].position);
+                circle.position.y=.02;
+                circle.material.color.setHex(gap<=3?0x62fff4:0xffab55);
+                bounds.getCenter(centre);
+                lens.zoom=Math.min(7,74.25/(bounds.min.distanceTo(bounds.max)+7));
+                render(centre,Math.PI/6);
+            };
+        }
         function buildTraceLayer(canvas){
             const image=document.createElement('canvas');
             image.width=canvas.width;
@@ -9952,30 +10021,38 @@
         }
         function drawSprintTrace(){
             const canvas=document.getElementById('sprint-trace'),c=canvas.getContext('2d');
-            if(!canvas.clientWidth || !canvas.clientHeight || !sprintTrace.length)return;
+            if(!reviewTime.offsetWidth||!sprintTrace.length)return;
             const t=reviewTime.valueAsNumber;
             drawContactChart(t);
             const player=sampleRoute(sprintTrace,t),runner=sampleRoute(guestRoute,t);
             const gap=Math.hypot(...player.map((v,i)=>v-runner[i]));
-            if(traceLayer?.width!==canvas.clientWidth||traceLayer.height!==canvas.clientHeight)traceLayer=buildTraceLayer(canvas);
-            const {image,scale,transform}=traceLayer;
-            c.resetTransform();
-            c.clearRect(0,0,canvas.width,canvas.height);
-            c.drawImage(image,0,0);
-            c.setTransform(transform);
-            for(const [point,color,radius] of [[runner,'#ff9afa',7],[player,'#62fff4',4]]){
-                c.fillStyle=color;
-                c.beginPath();c.arc(point[0],point[2],radius/scale,0,2*Math.PI);c.fill();
+            if(!sprintFilm.hidden){
+                if(!drawFilm)drawFilm=createSprintFilm();
+                drawFilm(t,gap);
+            }else{
+                if(traceLayer?.width!==canvas.clientWidth||traceLayer.height!==canvas.clientHeight)traceLayer=buildTraceLayer(canvas);
+                const {image,scale,transform}=traceLayer;
+                c.resetTransform();
+                c.clearRect(0,0,canvas.width,canvas.height);
+                c.drawImage(image,0,0);
+                c.setTransform(transform);
+                for(const [point,color,radius] of [[runner,'#ff9afa',7],[player,'#62fff4',4]]){
+                    c.fillStyle=color;
+                    c.beginPath();c.arc(point[0],point[2],radius/scale,0,2*Math.PI);c.fill();
+                }
+                c.lineWidth=2/scale;
+                c.beginPath();c.arc(runner[0],runner[2],3,0,2*Math.PI);
+                c.strokeStyle=gap<=3?'#62fff4':'#ffab55';c.stroke();
             }
-            c.lineWidth=2/scale;
-            c.beginPath();c.arc(runner[0],runner[2],3,0,2*Math.PI);
-            c.strokeStyle=gap<=3?'#62fff4':'#ffab55';c.stroke();
             let text=`${t.toFixed(2)}s · You (cyan) · Runner (pink) · ${gap.toFixed(1)}m apart`;
             if(priorTrace){
                 const best=sampleRoute(priorTrace,t);
                 const previousGap=Math.hypot(...best.map((v,i)=>v-runner[i]));
                 c.strokeStyle='#ffcc72';
-                c.strokeRect(best[0]-6/scale,best[2]-6/scale,12/scale,12/scale);
+                if(!canvas.hidden){
+                    const {scale}=traceLayer;
+                    c.strokeRect(best[0]-6/scale,best[2]-6/scale,12/scale,12/scale);
+                }
                 text+=` · Prior best (gold) ${previousGap.toFixed(1)}m from runner`;
             }
             document.getElementById('sprint-position').textContent=text;
