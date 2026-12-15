@@ -41,6 +41,8 @@
         #atlas::backdrop { background:#000a }
         #atlas-map { display:block; position:static; width:100%; height:auto; margin:12px auto;
             cursor:crosshair; touch-action:manipulation; pointer-events:auto }
+        #horizon:not([hidden]) { display:block; position:static; width:100%; height:auto; margin:12px auto }
+        #atlas-map[hidden],#horizon[hidden] { display:none }
         #atlas-readout { display:block; margin:10px; font:14px monospace }
         #forecast { display:block; width:100%; margin:8px 0; accent-color:#80e5ff }
         #forecast-controls { margin:10px auto; font-size:14px }
@@ -974,6 +976,8 @@
 
     <dialog id="atlas" aria-labelledby="atlas-title">
         <h2 id="atlas-title"></h2>
+        <button id="horizon-toggle" class="secondary" aria-pressed="false">Preview horizon</button>
+        <canvas id="horizon" width="1024" height="512" hidden aria-label="Illustrated horizon at the selected site"></canvas>
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
         <output id="atlas-readout"></output>
         <p id="solar-elevation"></p>
@@ -1482,6 +1486,68 @@
         let atlasX = 0, atlasY = 0;
         const atlasLight = document.getElementById('atlas-light');
         const elevation = document.getElementById('solar-elevation');
+        const horizon = document.getElementById('horizon');
+        const horizonToggle = document.getElementById('horizon-toggle');
+        function setHorizon(show) {
+            horizon.hidden = !show;
+            atlasMap.hidden = show;
+            atlasLight.hidden = show;
+            horizonToggle.textContent = show ? 'Back to map' : 'Preview horizon';
+            horizonToggle.setAttribute('aria-pressed',String(show));
+            if (show) updateSun();
+            else paintAtlas();
+        }
+        horizonToggle.onclick = ()=>setHorizon(horizon.hidden);
+
+        function drawHorizon(angle) {
+            const ctx = horizon.getContext('2d');
+            const day = THREE.MathUtils.clamp((angle+12)/32,0,1);
+            const twilight = Math.max(0,1-Math.abs(angle)/17);
+            const starTint = new THREE.Color(starData.color);
+            const random = mulberry32((currentSeed ?? 0)^Math.imul(atlasX,65537)^atlasY);
+            const sky = ctx.createLinearGradient(0,0,0,374);
+            sky.addColorStop(0,new THREE.Color(0x04081b).lerp(new THREE.Color(0x2164af),day).getStyle());
+            sky.addColorStop(.67,new THREE.Color(0x162046).lerp(new THREE.Color(0x75caf5),day).lerp(new THREE.Color(0x9b526c),twilight).getStyle());
+            sky.addColorStop(1,new THREE.Color(0x32436a).lerp(new THREE.Color(0xd2f6ff),day).lerp(starTint,twilight).getStyle());
+            ctx.fillStyle = sky;
+            ctx.fillRect(0,0,1024,512);
+            for (let i=0;i<420;i++) {
+                const size = random()**4*2+.6;
+                ctx.fillStyle = `rgba(224,240,255,${random()*(1-day)**3})`;
+                ctx.fillRect(random()*1024,random()*363,size,size);
+            }
+            const y = 374-340*Math.sin(angle*Math.PI/180);
+            const glow = ctx.createRadialGradient(512,y,0,512,y,210);
+            glow.addColorStop(0,'#fff6cf');
+            glow.addColorStop(.25,'#ffda9670');
+            glow.addColorStop(1,'#ff9c5400');
+            ctx.fillStyle = glow;
+            ctx.fillRect(0,0,1024,512);
+            ctx.fillStyle = starTint.lerp(new THREE.Color(0xffffff),.75).getStyle();
+            ctx.beginPath();
+            ctx.arc(512,y,28,0,Math.PI*2);
+            ctx.fill();
+
+            // Sample the map for a repeatable silhouette, not a measured elevation model.
+            const image = focusedObject.material.map.image;
+            const gas = focusedObject.userData.data.type==='gas';
+            for (let layer=0;layer<4;layer++) {
+                const row = image.getContext('2d').getImageData(0,(atlasY+layer*3)%image.height,image.width,1).data;
+                const tint = new THREE.Color(`rgb(${row[atlasX*4]},${row[atlasX*4+1]},${row[atlasX*4+2]})`);
+                ctx.fillStyle = new THREE.Color(0x080e21).lerp(tint,(.15+day*.5)*(1-layer*.21))
+                    .lerp(new THREE.Color(0xab6681),twilight*(3-layer)*.14).getStyle();
+                ctx.beginPath();
+                ctx.moveTo(0,512);
+                for (let x=0;x<=1024;x+=2) {
+                    const i = (atlasX+image.width+Math.floor((x-512)*image.width/2048))%image.width;
+                    const height = gas ? 8*Math.sin(x*.027+layer)+6*Math.cos(x*.057) :
+                        (row[i*4+1]*.22+random()*4+16*Math.sin(x*.018+layer))*Math.min(1,Math.abs(x-512)/230);
+                    ctx.lineTo(x,374+layer*39-height);
+                }
+                ctx.lineTo(1024,512);
+                ctx.fill();
+            }
+        }
         const localSun = new THREE.Vector3();
         const forecast = document.getElementById('forecast');
         const forecastApply = document.getElementById('forecast-apply');
@@ -1568,7 +1634,8 @@
             }
             const angle = Math.asin(THREE.MathUtils.clamp(selectedNormal().dot(localSun),-1,1))*180/Math.PI;
             elevation.textContent = `Star ${Math.abs(angle).toFixed(1)}° ${angle>=0?'above':'below'} the local horizon`;
-            if (nightVisible) paintAtlas();
+            if (!horizon.hidden) drawHorizon(angle);
+            else if (nightVisible) paintAtlas();
             nextSunUpdate = performance.now()+100;
         }
         function paintNight(ctx) {
@@ -1630,6 +1697,7 @@
             atlasShare.hidden = currentSeed === null;
             setForecast(0);
             inspectSurface(x ?? image.width/2,y ?? image.height/2);
+            setHorizon(false);
             atlasDialog.showModal();
             atlasMap.focus();
         }
@@ -1693,6 +1761,7 @@
             if (address) url.searchParams.set('visit', address);
             if (site) {
                 url.searchParams.set('site',`${atlasX},${atlasY}`);
+                if (!horizon.hidden) url.searchParams.set('view','horizon');
                 if (forecast.valueAsNumber) {
                     url.searchParams.set('epoch',Math.round(elapsedSimulatedYears));
                     url.searchParams.set('forecast',forecast.value);
@@ -3609,6 +3678,7 @@
                     setForecast(Number(offset));
                     if (!nightVisible) atlasLight.click();
                 }
+                if (request.get('view')==='horizon') setHorizon(true);
             }
         }
 
