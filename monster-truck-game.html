@@ -1173,6 +1173,25 @@
         const splitDisplay = document.getElementById('sprintSplit');
         const compactNitro = document.getElementById('compactNitro');
         let splits = [], bestSplits = null, rival = null;
+        let bestDrive=null,drive=[];
+        const driveLimit=120*TARGET_FPS;
+        function recordDrive(){
+            const tick=Math.round(raceTime/FRAME_DURATION);
+            if(tick>driveLimit)return;
+            // Slow motion repeats the previous pose on skipped simulation ticks.
+            while(drive.length<tick)drive.push(drive.at(-1));
+            const lane=(truck.x-canvas.width/2)/Math.max(1,(road.width-truck.width)/2);
+            drive.push([Math.round(distance*100),Math.max(-1000,Math.min(1000,Math.round(lane*1000)))]);
+        }
+        function validDrive(frames,time){
+            return Array.isArray(frames) && frames.length===Math.round(time*TARGET_FPS)+1 &&
+                frames.length<=driveLimit+1 && frames.every((p,i)=>Array.isArray(p) && p.length===2 &&
+                    p.every(Number.isInteger) && Math.abs(p[1])<=1000 && p[0]<=100000 &&
+                    (i?p[0]>=frames[i-1][0]:p[0]===0)) && frames.at(-1)[0]===100000;
+        }
+        function paceFrame(){
+            return bestDrive?.[Math.round(raceTime/FRAME_DURATION)];
+        }
         const paceRail=document.getElementById('paceRail');
         const pacePlayer=document.getElementById('pacePlayer');
         const paceTarget=document.getElementById('paceTarget');
@@ -1185,11 +1204,11 @@
             return 100*(i+(seconds-start)/(times[i]-start));
         }
         function updatePaceRail(){
-            const target=paceDistance(raceTime/1000,bestSplits);
+            const target=bestDrive?(paceFrame()?.[0]??100000)/100:paceDistance(raceTime/1000,bestSplits);
             const gap=Math.round(distance-target);
             pacePlayer.style.width=`${Math.min(100,distance/10)}%`;
             paceTarget.style.width=`${target/10}%`;
-            const text=target===1000?'Target finished':gap===0?'Est. even':`Est. ${Math.abs(gap)}m ${gap>0?'ahead':'behind'}`;
+            const text=target===1000?'Target finished':(bestDrive?'':'Est. ')+(gap===0?'Even':`${Math.abs(gap)}m ${gap>0?'ahead':'behind'}`);
             if(paceGap.textContent!==text)paceGap.textContent=text;
         }
         const runCode = document.getElementById('runCode');
@@ -1325,6 +1344,8 @@
             sprintDate = date;
             splits = [];
             bestSplits = null;
+            bestDrive=null;
+            drive=[[0,0]];
             splitDisplay.hidden = !date;
             splitDisplay.dataset.pace = '';
             splitDisplay.textContent = rival ? `Beat ${rival[9].toFixed(2)}s` : date ? 'First split · 100m' : '';
@@ -1347,11 +1368,12 @@
                         if (Array.isArray(record.splits) && record.splits.length===10 &&
                             record.splits.every((s,i,a)=>Number.isFinite(s) && s>(i?a[i-1]:0)) &&
                             record.splits[9]===dailyBest) bestSplits = record.splits;
+                        if(bestSplits && validDrive(record.drive,dailyBest))bestDrive=record.drive;
                     }
                 } catch {}
             }
             paceRail.hidden=!bestSplits;
-            document.getElementById('paceName').textContent=rival?'Rival':'Daily best';
+            document.getElementById('paceName').textContent=rival?'Rival':bestDrive?'Best ghost':'Daily best';
             // Initialize audio on first user interaction (required by browser autoplay policy)
             initAudio();
 
@@ -1446,7 +1468,13 @@
             showSectors();
             if (improved && !rival) {
                 dailyBest = seconds;
-                try { localStorage.setItem(dailyKey, JSON.stringify({date:sprintDate,time:seconds,splits})); } catch {}
+                const record={date:sprintDate,time:seconds,splits};
+                try {
+                    const replay=validDrive(drive,seconds)?drive:undefined;
+                    localStorage.setItem(dailyKey,JSON.stringify({...record,drive:replay}));
+                } catch {
+                    try {localStorage.setItem(dailyKey,JSON.stringify(record))} catch {}
+                }
             }
             document.getElementById('sendRace').hidden = !finished;
             copyRun.textContent = 'Copy sprint code';
@@ -1878,6 +1906,7 @@
             if (sprintDate) recordSplit();
             if (sprintDate && distance >= 1000) {
                 distance = 1000;
+                if(!rival)recordDrive();
                 return gameOver();
             }
             const newLevel = Math.floor(distance / CONFIG.LEVEL_DISTANCE) + 1;
@@ -1889,6 +1918,7 @@
             // Update truck position
             truck.x += (truck.targetX - truck.x) * CONFIG.MOVEMENT_SMOOTHING;
             truck.rotation = (truck.targetX - truck.x) * 0.002;
+            if(sprintDate && !rival)recordDrive();
 
             // Keep truck on road
             const roadCenter = canvas.width / 2;
@@ -2166,6 +2196,25 @@
             }
         }
 
+        function drawPaceTruck(){
+            const frame=paceFrame();
+            if(!frame)return;
+            const [cm,lane]=frame;
+            const x=canvas.width/2+lane/1000*(road.width-truck.width)/2;
+            const y=truck.y+(distance-cm/100)*10;
+            if(y<-truck.height || y>canvas.height+truck.height)return;
+            ctx.save();
+            ctx.translate(x,y);
+            ctx.globalAlpha=.38;
+            if(truckArt.naturalWidth)ctx.drawImage(truckArt,-truck.width/2,-truck.height/2,truck.width,truck.height);
+            else drawFallbackTruck();
+            ctx.globalAlpha=.9;
+            ctx.strokeStyle='#ff9adb';
+            ctx.lineWidth=3;
+            ctx.setLineDash([7,4]);
+            ctx.strokeRect(-truck.width/2-3,-truck.height/2-3,truck.width+6,truck.height+6);
+            ctx.restore();
+        }
         function drawTruck() {
             ctx.save();
             ctx.translate(truck.x, truck.y);
@@ -2379,6 +2428,7 @@
 
             drawBackground();
             drawRoad();
+            if(bestDrive)drawPaceTruck();
             drawObstacles();
             drawCollectibles();
             drawPowerups();
