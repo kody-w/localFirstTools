@@ -84,6 +84,7 @@
         #trail-distance { color:#90ffff }
         #survey-status { color:#ffadf4; white-space:pre-line }
         #survey-toggle { pointer-events:auto; width:auto }
+        #survey-walk { pointer-events:auto; width:100%; padding:7px 2px; margin:4px 0; font:12px monospace }
         #suit-preview:not([hidden]) { position:fixed; top:14px; right:12px; width:min(210px,calc(100vw - 202px)); box-sizing:border-box; padding:8px; background:#001625ed; border:1px solid #71ffff; color:white; font-size:12px; pointer-events:auto }
         @media(max-width:350px) { #suit-preview .button-row { flex-direction:column; gap:0 } }
         #suit-preview button { padding:6px 2px; font-size:11px; letter-spacing:0 }
@@ -199,6 +200,7 @@
             <div id="trail-home"></div>
             <div id="trail-distance"></div>
             <div id="survey-status"></div>
+            <button id="survey-walk" hidden>Walk survey</button>
             <canvas id="leg-profile" width="320" height="136" hidden></canvas>
         </div>
         <span id="ground-coords"></span>
@@ -327,10 +329,14 @@
         const groundView = document.getElementById('ground-view');
         const walk = new THREE.Vector2();
         let walkPointer = null, switchView = false;
-        let walkGoal=null,trailInverse=null;
+        const surveyWalk=document.getElementById('survey-walk');
+        let walkGoal=null,trailInverse=null,guidedSurvey=false;
         function cancelGoal(){
             if(!walkGoal)return;
             walkGoal=null;
+            guidedSurvey=false;
+            surveyWalk.textContent='Walk survey';
+            surveyWalk.hidden=!surveyMarker.visible;
             STATE.playerMomentum.vx=STATE.playerMomentum.vz=0;
             nextTrailDraw=0;
         }
@@ -1369,6 +1375,13 @@
             new THREE.MeshBasicMaterial({color:0xff8eef,transparent:true,opacity:.78,depthWrite:false}));
         surveyMarker.add(signal);
         let surveySites=[], siteIndex=0;
+        surveyWalk.onclick=()=>{
+            if(guidedSurvey)return cancelGoal();
+            if(!surveyMarker.visible||STATE.transitioning||walkPointer!==null)return;
+            guidedSurvey=true;
+            walkGoal=surveySites[siteIndex];
+            nextTrailDraw=0;
+        };
         trailMap.canvas.onclick=event=>{
             if(!trailInverse||STATE.view!=='SURFACE'||STATE.transitioning||walkPointer!==null)return;
             const box=trailMap.canvas.getBoundingClientRect();
@@ -1382,6 +1395,7 @@
                 const distance=Math.hypot(site.x-point.x,site.z-point.y);
                 if(distance<snap){snap=distance;nearby=site}
             }
+            if(guidedSurvey)cancelGoal();
             walkGoal=nearby||{x:THREE.MathUtils.clamp(point.x,-9999,9999),z:THREE.MathUtils.clamp(point.y,-9999,9999)};
             nextTrailDraw=0;
         };
@@ -1448,6 +1462,7 @@
         const surveyCard=document.getElementById('survey-card');
         function resetSurvey(){
             cancelGoal();
+            surveyWalk.hidden=true;
             fieldPath.visible=false;
             trailInverse=null;
             surveyTerrain=null;
@@ -1480,6 +1495,7 @@
             points.needsUpdate=true;
             perimeter.computeBoundingSphere();
             surveyMarker.visible=true;
+            surveyWalk.hidden=false;
         }
         surveyToggle.onclick=()=>surveyMarker.visible?resetSurvey():startSurvey();
         function startSurvey(completed=0){
@@ -1509,6 +1525,7 @@
             finishSurvey(true);
         }
         function finishSurvey(record=false){
+            surveyWalk.hidden=!guidedSurvey;
             profile.canvas.hidden=true;
             const heights=surveySites.map(s=>s.height);
             const relief=Math.max(...heights)-Math.min(...heights);
@@ -1699,6 +1716,13 @@
                 c.beginPath();c.arc((x-target.x)*scale,(z-target.z)*scale,Math.max(12,14*scale),0,2*Math.PI);c.stroke();
             }
             if(walkGoal){
+                if(guidedSurvey){
+                    let remaining=Math.hypot(walkGoal.x-x,walkGoal.z-z);
+                    for(let i=surveySites.indexOf(walkGoal)+1;i<surveySites.length;i++){
+                        remaining+=Math.hypot(surveySites[i].x-surveySites[i-1].x,surveySites[i].z-surveySites[i-1].z);
+                    }
+                    surveyWalk.textContent=`Stop · ${Math.ceil(remaining)}m left`;
+                }
                 const gx=(x-walkGoal.x)*scale,gz=(z-walkGoal.z)*scale;
                 c.beginPath();c.moveTo(0,0);c.lineTo(gx,gz);
                 c.setLineDash([7,5]);c.strokeStyle='white';c.lineWidth=3;c.stroke();c.setLineDash([]);
@@ -1992,7 +2016,11 @@
                     moveDir.set(walkGoal.x-x,0,walkGoal.z-z);
                     const remaining=moveDir.length();
                     if(remaining<.25){
-                        cancelGoal();
+                        if(guidedSurvey&&siteIndex<surveySites.length){
+                            walkGoal=surveySites[siteIndex];
+                            STATE.playerMomentum.vx=STATE.playerMomentum.vz=0;
+                            nextTrailDraw=0;
+                        }else cancelGoal();
                         moveDir.set(0,0,0);
                     }else{
                         moveDir.normalize();
