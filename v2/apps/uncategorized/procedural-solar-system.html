@@ -992,6 +992,7 @@
         <div id="horizon-status" role="status"></div>
         <canvas id="horizon" width="1024" height="512" hidden aria-label="Illustrated horizon at the selected site"></canvas>
         <canvas id="atlas-map" tabindex="0" aria-label="Surface map. Tap or use arrow keys to inspect coordinates."></canvas>
+        <div id="shadow-key" hidden>Moon eclipse · violet: total · amber: partial or annular</div>
         <output id="atlas-readout"></output>
         <p id="solar-elevation"></p>
         <details id="sky-track">
@@ -1523,6 +1524,7 @@
             recordButton.hidden=!show || !videoType;
             if(!show)recordStatus.textContent='';
             horizon.hidden = !show;
+            if(show)shadowKey.hidden=true;
             atlasMap.hidden = show;
             atlasLight.hidden = show;
             horizonToggle.textContent = show ? 'Back to map' : 'Preview horizon';
@@ -1962,6 +1964,46 @@
         shadeMap.height = 128;
         const shadeContext = shadeMap.getContext('2d');
         const shade = shadeContext.createImageData(256,128);
+        const shadow=shadeContext.createImageData(256,128);
+        const shadowKey=document.getElementById('shadow-key');
+        function paintEclipseShadow(ctx){
+            shadowKey.hidden=true;
+            if(focusedObject.userData.type!=='moon')return;
+            const sun=new THREE.Vector3(),parent=new THREE.Vector3();
+            forecastSun(forecast.valueAsNumber*60,sun,parent);
+            const r=focusedObject.geometry.parameters.radius;
+            const s=star.geometry.parameters.radius,p=focusedObject.parent.geometry.parameters.radius;
+            const a=sun.lengthSq()+r*r,b=parent.lengthSq()+r*r,d=sun.dot(parent)+r*r;
+            let visible=false;
+            shadow.data.fill(0);
+            for(let x=0;x<256;x++){
+                const phi=(x+.5)*Math.PI/128;
+                const sx=-Math.cos(phi)*sun.x+Math.sin(phi)*sun.z;
+                const px=-Math.cos(phi)*parent.x+Math.sin(phi)*parent.z;
+                for(let y=0;y<128;y++){
+                    const theta=(y+.5)*Math.PI/128;
+                    const u=sx*Math.sin(theta)+sun.y*Math.cos(theta);
+                    const v=px*Math.sin(theta)+parent.y*Math.cos(theta);
+                    if(u<=r-s||v<=r-p)continue;
+                    const sd=a-2*r*u,pd=b-2*r*v;
+                    if(pd>=sd)continue;
+                    // Compare cosines of apparent disc separation and the sum/difference of radii.
+                    const dot=d-r*(u+v),limb=Math.sqrt(Math.max(0,(sd-s*s)*(pd-p*p)));
+                    if(dot<=limb-s*p)continue;
+                    const total=dot>=limb+s*p && p*p*sd>=s*s*pd;
+                    const index=(y*256+x)*4;
+                    shadow.data[index]=total?79:255;
+                    shadow.data[index+1]=total?24:161;
+                    shadow.data[index+2]=total?153:43;
+                    shadow.data[index+3]=total?186:130;
+                    visible=true;
+                }
+            }
+            if(!visible)return;
+            shadowKey.hidden=false;
+            shadeContext.putImageData(shadow,0,0);
+            ctx.drawImage(shadeMap,0,0,atlasMap.width,atlasMap.height);
+        }
         let nightVisible = false, nextSunUpdate = 0;
 
         function surfaceNormal(u,v) {
@@ -2010,10 +2052,13 @@
         atlasLight.onclick = ()=>{
             nightVisible = !nightVisible;
             atlasLight.setAttribute('aria-pressed',String(nightVisible));
-            atlasLight.textContent = nightVisible ? 'Hide night side' : 'Show night side';
+            updateLightLabel();
             updateSun();
             if (!nightVisible) paintAtlas();
         };
+        function updateLightLabel(){
+            atlasLight.textContent=(nightVisible?'Hide':'Show')+(focusedObject.userData.type==='moon'?' night & eclipses':' night side');
+        }
         function inspectSurface(x,y) {
             forecastEvent.textContent = '';
             atlasShare.textContent = forecast.valueAsNumber ? 'Copy forecast link' : 'Copy site link';
@@ -2033,7 +2078,11 @@
             const ctx = atlasMap.getContext('2d');
             const width = atlasMap.width;
             ctx.drawImage(focusedObject.material.map.image,0,0);
-            if (nightVisible) paintNight(ctx);
+            shadowKey.hidden=true;
+            if (nightVisible){
+                paintNight(ctx);
+                paintEclipseShadow(ctx);
+            }
             ctx.beginPath();
             ctx.arc(atlasX,atlasY,Math.max(4,width/80),0,Math.PI*2);
             ctx.lineWidth = width/240;
@@ -2047,6 +2096,7 @@
             const image = focusedObject.material.map.image;
             atlasMap.width = image.width;
             atlasMap.height = image.height;
+            updateLightLabel();
             document.getElementById('atlas-title').textContent = focusedObject.userData.data.name;
             atlasShare.hidden = currentSeed === null;
             setForecast(0);
