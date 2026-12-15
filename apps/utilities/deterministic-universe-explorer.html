@@ -1179,7 +1179,7 @@
         const stillRelay=matchMedia('(prefers-reduced-motion: reduce)');
         const trailMap=document.getElementById('trail-map').getContext('2d');
         const trailFacing=new THREE.Vector3();
-        let trail=[], walked=0, trailStep=2, nextTrailDraw=0;
+        let landing, trail=[], walked=0, trailStep=2, nextTrailDraw=0;
         const surveyToggle=document.getElementById('survey-toggle');
         const surveyStatus=document.getElementById('survey-status');
         const surveyMarker=new THREE.Group();
@@ -1215,19 +1215,25 @@
             perimeter.computeBoundingSphere();
             surveyMarker.visible=true;
         }
-        surveyToggle.onclick=()=>{
-            if(surveyMarker.visible)return resetSurvey();
+        surveyToggle.onclick=()=>surveyMarker.visible?resetSurvey():startSurvey();
+        function startSurvey(completed=0){
             resetSurvey();
-            const {x,z}=trail[0],east=x>9899?-100:100,north=z>9899?-100:100;
+            const {x,z}=landing,east=x>9899?-100:100,north=z>9899?-100:100;
             surveySites=[{x,z:z+north},{x:x+east,z:z+north},{x:x+east,z},{x,z}];
+            siteIndex=completed;
+            for(const site of surveySites.slice(0,completed))site.height=STATE.surfaceHeightFn(site.x,site.z);
             surveyToggle.textContent='End survey';
-            placeSurveyMarker();
-        };
+            if(siteIndex===surveySites.length)finishSurvey();
+            else placeSurveyMarker();
+        }
         function surveyArrival(x,z){
             const site=surveySites[siteIndex];
             if(Math.hypot(site.x-x,site.z-z)>14)return;
             site.height=STATE.surfaceHeightFn(site.x,site.z);
             if(++siteIndex<surveySites.length)return placeSurveyMarker();
+            finishSurvey();
+        }
+        function finishSurvey(){
             const heights=surveySites.map(s=>s.height);
             const relief=Math.max(...heights)-Math.min(...heights);
             surveyMarker.visible=false;
@@ -1312,7 +1318,7 @@
             nextTrailDraw=now+66;
             camera.getWorldDirection(trailFacing);
             const yaw=Math.atan2(trailFacing.x,trailFacing.z);
-            const dx=trail[0].x-x,dz=trail[0].z-z;
+            const dx=landing.x-x,dz=landing.z-z;
             const distance=Math.hypot(dx,dz);
             const heading=(dx,dz)=>['↑','↗','→','↘','↓','↙','←','↖'][(Math.round((yaw-Math.atan2(dx,dz))*4/Math.PI)+8)%8];
             document.getElementById('trail-home').textContent=distance<2?'At landing site':`${heading(dx,dz)} Landing ${Math.round(distance)}m`;
@@ -1349,7 +1355,7 @@
             c.restore();
         }
 
-        function landOnSurface(planet, x=0, z=0) {
+        function landOnSurface(planet, x=0, z=0, survey=null) {
             STATE.transitioning = true;
             document.getElementById('loading').style.opacity = 1;
             
@@ -1359,9 +1365,11 @@
                 surfaceGroup.visible = true;
                 
                 generateSurfaceTerrain(planet);
-                landingRelay.anchor(x>9992?x-5:x+5,z>9992?z-5:z+5);
+                landing=survey?{x:survey.x,z:survey.z}:{x,z};
+                landingRelay.anchor(landing.x>9992?landing.x-5:landing.x+5,landing.z>9992?landing.z-5:landing.z+5);
                 surfaceGroup.add(landingRelay);
-                resetSurvey();
+                if(survey)startSurvey(survey.completed);
+                else resetSurvey();
                 surfaceGroup.add(surveyMarker);
                 
                 // Setup 3rd Person Player
@@ -1708,7 +1716,8 @@
             const path = '#' + STATE.view.toLowerCase() + '/' + star + '/p' + Math.max(0, currentSystemPlanets.indexOf(STATE.currentPlanet));
             if (STATE.view!=='SURFACE' || !STATE.player) return path;
             const {x,z} = STATE.player.position;
-            return path + '/at/' + Math.round(x) + ',' + Math.round(z);
+            const survey=surveySites.length?`/survey/${landing.x},${landing.z}/${siteIndex}`:'';
+            return path + '/at/' + Math.round(x) + ',' + Math.round(z) + survey;
         }
         let displayedView, nextWaypointUpdate = 0;
         function syncAddress() {
@@ -1747,7 +1756,7 @@
             if (STATE.view==='SURFACE' && ground.textContent!==coords) ground.textContent = coords;
         }
         function parseLocation(hash) {
-            const match = /^#(galaxy|system|orbit|surface)(?:\/s(\d+))?(?:\/p(\d+))?(?:\/at\/(-?\d{1,4}),(-?\d{1,4}))?$/.exec(hash || '#galaxy');
+            const match = /^#(galaxy|system|orbit|surface)(?:\/s(\d+))?(?:\/p(\d+))?(?:\/at\/(-?\d{1,4}),(-?\d{1,4})(?:\/survey\/(-?\d{1,4}),(-?\d{1,4})\/([0-4]))?)?$/.exec(hash || '#galaxy');
             if (match?.[4] && (match[1]!=='surface' || !match[2] || !match[3])) return null;
             return match;
         }
@@ -1767,7 +1776,10 @@
             selectPlanet(planet);
             warpToOrbit(planet);
             await settled();
-            if (match[1] === 'surface') landOnSurface(planet,Number(match[4]||0),Number(match[5]||0));
+            if (match[1] === 'surface') {
+                const survey=match[6]?{x:Number(match[6]),z:Number(match[7]),completed:Number(match[8])}:null;
+                landOnSurface(planet,Number(match[4]||0),Number(match[5]||0),survey);
+            }
         }
         function travel(seed, hash) {
             const url = new URL(location.href);
