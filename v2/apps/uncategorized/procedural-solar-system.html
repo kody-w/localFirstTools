@@ -1512,7 +1512,12 @@
         // ========================================
         // TEXTURE GENERATION
         // ========================================
-        function createPlanetTexture(type, colorHex) {
+        // Keep surface detail independent of the archived orbital generator.
+        function surfaceRandom(index, moon = -1) {
+            return mulberry32((currentSeed ?? 0) ^ Math.imul(index+1,0x9e3779b1) ^ Math.imul(moon+2,0x85ebca6b));
+        }
+
+        function createPlanetTexture(type, colorHex, index) {
             const canvas = document.createElement('canvas');
             canvas.width = 1024;
             canvas.height = 512;
@@ -1524,74 +1529,63 @@
             const g = Math.floor(color.g * 255);
             const b = Math.floor(color.b * 255);
 
-            // Base gradient
-            const gradient = ctx.createLinearGradient(0, 0, 0, 512);
-            gradient.addColorStop(0, `rgba(${r},${g},${b},1)`);
-            gradient.addColorStop(0.5, `rgba(${Math.floor(r*0.8)},${Math.floor(g*0.8)},${Math.floor(b*0.8)},1)`);
-            gradient.addColorStop(1, `rgba(${r},${g},${b},1)`);
-            ctx.fillStyle = gradient;
-            ctx.fillRect(0, 0, 1024, 512);
-
-            // Add noise texture
-            for (let i = 0; i < 5000; i++) {
-                const x = Math.random() * 1024;
-                const y = Math.random() * 512;
-                const w = Math.random() * 30 + 5;
-                const h = Math.random() * 15 + 3;
-                const alpha = Math.random() * 0.15;
-                ctx.fillStyle = Math.random() > 0.5 ?
-                    `rgba(255,255,255,${alpha})` :
-                    `rgba(0,0,0,${alpha})`;
-                ctx.fillRect(x, y, w, h);
+            const random = surfaceRandom(index);
+            const {width,height} = canvas;
+            const terrain = new Float32Array(width*height);
+            // Wrap each noise octave in longitude, including the last texel.
+            for (let n=8, weight=1; n<=512; n*=2,weight*=.58) {
+                const grid = Float32Array.from({length:n*(n/2+1)},()=>random()-.5);
+                for (let y=0;y<height;y++) {
+                    const v = y*n/width, row = Math.floor(v)*n;
+                    const f = v%1, t = f*f*(3-2*f);
+                    for (let x=0;x<width;x++) {
+                        const u = x*n/(width-1), a = row+(Math.floor(u)%n), c = row+((Math.floor(u)+1)%n);
+                        const q = u-Math.floor(u), s = q*q*(3-2*q);
+                        const left = grid[a]+t*(grid[a+n]-grid[a]);
+                        const right = grid[c]+t*(grid[c+n]-grid[c]);
+                        terrain[y*width+x] += weight*(left+s*(right-left));
+                    }
+                }
             }
-
-            // Bands for gas giants
-            if (type === 'gas') {
-                for (let i = 0; i < 15; i++) {
-                    const y = Math.random() * 512;
-                    const h = Math.random() * 30 + 10;
-                    ctx.fillStyle = `rgba(${Math.random() > 0.5 ? 255 : 0},${Math.random() > 0.5 ? 255 : 0},${Math.random() > 0.5 ? 255 : 0},${Math.random() * 0.2})`;
-                    ctx.fillRect(0, y, 1024, h);
+            const image = ctx.createImageData(width,height), pixels = image.data;
+            const stormX = 170+random()*684, stormY = 130+random()*250;
+            for (let y=0;y<height;y++) {
+                const latitude = Math.abs(2*y/(height-1)-1);
+                for (let x=0;x<width;x++) {
+                    const i = y*width+x, h = terrain[i]*(1-latitude**4);
+                    let red, green, blue;
+                    if (type==='gas') {
+                        const eye = ((x-stormX)/89)**2+((y-stormY)/37)**2;
+                        const swirl = Math.max(0,1-eye);
+                        const band = y*.12+h*2.8+swirl*11;
+                        const light = .85+.14*Math.sin(band)+.09*Math.sin(3.7*band)+h*.24;
+                        const haze = 24+45*latitude+swirl*48;
+                        red = r*light+haze+swirl*66;
+                        green = g*light+haze;
+                        blue = b*light+haze-swirl*38;
+                    } else if (latitude+h*.36>.85 || h>.56) {
+                        red = 207+h*42; green = 226+h*33; blue = 237+h*28;
+                    } else if (h<0) {
+                        const shelf = Math.max(0,1+h*6);
+                        red = 9+r*.12+shelf*20; green = 38+g*.14+shelf*90; blue = 82+b*.19+shelf*75;
+                    } else {
+                        const slope = (terrain[i]-terrain[x?i-1:i+width-2])*480;
+                        const coast = Math.max(0,1-h*32)*94;
+                        red = 55+r*.45+h*94+coast+slope;
+                        green = 80+g*.36+h*60+coast*.76+slope;
+                        blue = 35+b*.23+h*88+coast*.6+slope;
+                    }
+                    pixels[4*i] = red; pixels[4*i+1] = green; pixels[4*i+2] = blue; pixels[4*i+3] = 255;
                 }
-
-                // Add storm spots
-                for (let i = 0; i < 3; i++) {
-                    const x = Math.random() * 1024;
-                    const y = 150 + Math.random() * 200;
-                    const radius = 20 + Math.random() * 40;
-                    const grd = ctx.createRadialGradient(x, y, 0, x, y, radius);
-                    grd.addColorStop(0, `rgba(255,200,150,0.5)`);
-                    grd.addColorStop(1, 'transparent');
-                    ctx.fillStyle = grd;
-                    ctx.beginPath();
-                    ctx.ellipse(x, y, radius * 1.5, radius, 0, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-            } else {
-                // Terran features - continents and oceans
-                for (let i = 0; i < 8; i++) {
-                    const x = Math.random() * 1024;
-                    const y = Math.random() * 512;
-                    const radius = 50 + Math.random() * 100;
-                    const grd = ctx.createRadialGradient(x, y, 0, x, y, radius);
-                    grd.addColorStop(0, `rgba(${100+Math.random()*50},${150+Math.random()*50},${100+Math.random()*50},0.6)`);
-                    grd.addColorStop(1, 'transparent');
-                    ctx.fillStyle = grd;
-                    ctx.beginPath();
-                    ctx.arc(x, y, radius, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-
-                // Ice caps
-                ctx.fillStyle = 'rgba(255,255,255,0.4)';
-                ctx.fillRect(0, 0, 1024, 30);
-                ctx.fillRect(0, 482, 1024, 30);
             }
-
-            return new THREE.CanvasTexture(canvas);
+            ctx.putImageData(image,0,0);
+            const texture = new THREE.CanvasTexture(canvas);
+            texture.wrapS = THREE.RepeatWrapping;
+            return texture;
         }
 
-        function createMoonTexture() {
+        function createMoonTexture(index, moon) {
+            const random = surfaceRandom(index,moon);
             const canvas = document.createElement('canvas');
             canvas.width = 256;
             canvas.height = 128;
@@ -1603,9 +1597,9 @@
 
             // Craters
             for (let i = 0; i < 50; i++) {
-                const x = Math.random() * 256;
-                const y = Math.random() * 128;
-                const radius = 2 + Math.random() * 8;
+                const x = random() * 256;
+                const y = random() * 128;
+                const radius = 2 + random() * 8;
                 const grd = ctx.createRadialGradient(x, y, 0, x, y, radius);
                 grd.addColorStop(0, 'rgba(40,40,40,0.8)');
                 grd.addColorStop(0.7, 'rgba(80,80,80,0.5)');
@@ -1791,7 +1785,7 @@
 
                 const planetGeo = new THREE.SphereGeometry(size, 64, 64);
                 const planetMat = new THREE.MeshStandardMaterial({
-                    map: createPlanetTexture(type, '#' + new THREE.Color(colorHex).getHexString()),
+                    map: createPlanetTexture(type, '#' + new THREE.Color(colorHex).getHexString(), i),
                     roughness: type === 'gas' ? 0.9 : 0.7,
                     metalness: type === 'gas' ? 0 : 0.1
                 });
@@ -1838,7 +1832,7 @@
 
                     const mGeo = new THREE.SphereGeometry(mSize, 32, 32);
                     const mMat = new THREE.MeshStandardMaterial({
-                        map: createMoonTexture(),
+                        map: createMoonTexture(i,j),
                         roughness: 0.9
                     });
                     const moon = new THREE.Mesh(mGeo, mMat);
@@ -3036,11 +3030,11 @@
                 const type = pData.data.type;
                 const size = pData.data.radius;
                 const dist = pData.dist;
-                const colorHex = Number.isFinite(pData.data.colorHex) ? pData.data.colorHex : Math.random() * 0xffffff;
+                const colorHex = Number.isFinite(pData.data.colorHex) ? pData.data.colorHex : surfaceRandom(i)() * 0xffffff;
 
                 const planetGeo = new THREE.SphereGeometry(size, 64, 64);
                 const planetMat = new THREE.MeshStandardMaterial({
-                    map: createPlanetTexture(type, '#' + new THREE.Color(colorHex).getHexString()),
+                    map: createPlanetTexture(type, '#' + new THREE.Color(colorHex).getHexString(), i),
                     roughness: type === 'gas' ? 0.9 : 0.7,
                     metalness: type === 'gas' ? 0 : 0.1
                 });
@@ -3067,7 +3061,7 @@
                     pData.moons.forEach((mData, j) => {
                         const mGeo = new THREE.SphereGeometry(mData.data.radius, 32, 32);
                         const mMat = new THREE.MeshStandardMaterial({
-                            map: createMoonTexture(),
+                            map: createMoonTexture(i,j),
                             roughness: 0.9
                         });
                         const moon = new THREE.Mesh(mGeo, mMat);
