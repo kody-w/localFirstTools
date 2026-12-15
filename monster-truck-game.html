@@ -820,6 +820,8 @@
                         <option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
                     </select>
                     <output id="driveReadout" for="driveMetres"></output>
+                    <button id="driveTakeover" type="button" hidden></button>
+                    <output id="practiceResult" role="status"></output>
                     <button id="driveFull" type="button" hidden>Return to full race</button>
                 </div>
                 <table>
@@ -1209,6 +1211,65 @@
         let splits = [], bestSplits = null, rival = null;
         let bestDrive=null,drive=[];
         let hazards=[],bestHazards=[];
+        const rewindFrames=new Array(3*TARGET_FPS);
+        let practiceGoal=null;
+        const takeover=document.getElementById('driveTakeover');
+        const practiceResult=document.getElementById('practiceResult');
+        function rememberTick(){
+            const tick=Math.round(raceTime/FRAME_DURATION);
+            if(tick>=driveLimit)return;
+            rewindFrames[tick%rewindFrames.length]={
+                tick,center:canvas.width/2,truck:{...truck},distance,score,difficulty,level,lives,raceTime,
+                courseState,nextRow,nitro,boostActive,activePowerup,powerupTimer,offset:road.offset,
+                slowMotion:{...slowMotion},combo:{...comboState},nearMiss:nearMissState.lastNearMissTime,
+                obstacles:obstacles.map(({trace,...obs})=>obs),
+                collectibles:collectibles.map(item=>({...item})),powerups:powerups.map(item=>({...item}))
+            };
+        }
+        function takeWheel(tick,goal){
+            const saved=rewindFrames[tick%rewindFrames.length];
+            if(gameState!=='gameover'||saved?.tick!==tick)return;
+            pauseDrive();
+            practiceGoal=goal;
+            const shift=canvas.width/2-saved.center;
+            const restore=items=>items.map(item=>({...item,x:item.x+shift}));
+            obstacles=restore(saved.obstacles);
+            collectibles=restore(saved.collectibles);
+            powerups=restore(saved.powerups);
+            Object.assign(truck,saved.truck);
+            truck.x+=shift;
+            truck.targetX+=shift;
+            ({distance,score,difficulty,level,lives,raceTime,courseState,nextRow,nitro,boostActive,activePowerup,powerupTimer}=saved);
+            road.offset=saved.offset;
+            slowMotion={...saved.slowMotion};
+            Object.assign(comboState,saved.combo);
+            nearMissState.lastNearMissTime=saved.nearMiss;
+            floatingTexts=[];
+            particles=[];
+            screenShake={intensity:0,duration:0};
+            damageFlash.alpha=0;
+            document.getElementById('powerupIndicator').style.display=activePowerup?'block':'none';
+            if(activePowerup)document.getElementById('powerupText').textContent=activePowerup.toUpperCase();
+            paceRail.hidden=true;
+            splitDisplay.dataset.pace='';
+            releaseFocusTrap();
+            document.getElementById('gameOverMenu').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            gameState='playing';
+            updateHUD();
+            startClock();
+        }
+        function finishPractice(cleared){
+            stopInputs();
+            gameState='gameover';
+            practiceGoal=null;
+            document.getElementById('hud').classList.add('hidden');
+            const menu=document.getElementById('gameOverMenu');
+            menu.classList.remove('hidden');
+            practiceResult.textContent=cleared?'Cleared the crash point! Original result unchanged.':'Practice crash. Rewind and try another line.';
+            activeFocusTrap=trapFocus(menu);
+            takeover.focus();
+        }
         const hazardSizes={barrier:[40,40],oil:[50,30],boulder:[60,60]};
         function readHazards(rows,frames){
             if(!Array.isArray(rows)||rows.length>46)return [];
@@ -1432,6 +1493,8 @@
         }
         function reviewDrive(index){
             pauseDrive();
+            takeover.hidden=true;
+            practiceResult.textContent='';
             const panel=document.getElementById('driveReview');
             if(distance<1000){
                 panel.hidden=drive.length<2||drive.length!==Math.round(raceTime/FRAME_DURATION)+1;
@@ -1582,6 +1645,8 @@
             const c=document.getElementById('driveMap').getContext('2d');
             const start=document.getElementById('driveStart');
             const last=drive.length-1,first=Math.max(0,last-3*TARGET_FPS);
+            const goal=distance;
+            takeover.hidden=false;
             document.getElementById('driveFull').hidden=true;
             document.getElementById('driveView').hidden=true;
             c.canvas.height=420;
@@ -1592,6 +1657,9 @@
             let cursor=last;
             function draw(tick){
                 slider.value=tick;
+                const from=tick===last?Math.max(first,last-2*TARGET_FPS):tick;
+                takeover.textContent=`Practice from ${((last-from)/TARGET_FPS).toFixed(2)}s before impact`;
+                takeover.onclick=()=>takeWheel(from,goal);
                 drawRoadReplay(c,drive,tick,360,720,'#6fffe5','You',hazards,0);
                 const text=`${(tick/TARGET_FPS).toFixed(2)}s · ${(drive[tick][0]/100).toFixed(1)}m · `+
                     (tick===last?'Impact':`${((last-tick)/TARGET_FPS).toFixed(2)}s to impact`);
@@ -1696,6 +1764,8 @@
         }
 
         function startGame(date = '', opponent = null,opponentDrive=null,opponentHazards=[]) {
+            practiceGoal=null;
+            rewindFrames.fill(undefined);
             ghostRead++;
             if(!stagedGhost)ghostNote.textContent='';
             rival = opponent;
@@ -1810,6 +1880,7 @@
         }
 
         function gameOver() {
+            if(practiceGoal!==null)return finishPractice(distance>=1000);
             stopInputs();
             gameState = 'gameover';
             document.getElementById('hud').classList.add('hidden');
@@ -2254,10 +2325,10 @@
 
             // Update distance and level
             distance += truck.speed * 0.1;
-            if (sprintDate) recordSplit();
+            if (sprintDate&&practiceGoal===null) recordSplit();
             if (sprintDate && distance >= 1000) {
                 distance = 1000;
-                recordDrive();
+                if(practiceGoal===null)recordDrive();
                 return gameOver();
             }
             const newLevel = Math.floor(distance / CONFIG.LEVEL_DISTANCE) + 1;
@@ -2269,7 +2340,7 @@
             // Update truck position
             truck.x += (truck.targetX - truck.x) * CONFIG.MOVEMENT_SMOOTHING;
             truck.rotation = (truck.targetX - truck.x) * 0.002;
-            if(sprintDate)recordDrive();
+            if(sprintDate&&practiceGoal===null)recordDrive();
 
             // Keep truck on road
             const roadCenter = canvas.width / 2;
@@ -2348,7 +2419,7 @@
             for (let i = obstacles.length - 1; i >= 0; i--) {
                 const obs = obstacles[i];
                 obs.y += obstacleSpeed + CONFIG.OBSTACLE_SPEED_BONUS;
-                if(sprintDate)recordHazard(obs);
+                if(sprintDate&&practiceGoal===null)recordHazard(obs);
 
                 if (!obs.hit && checkCollision(truck, obs)) {
                     if (!truck.invulnerable) {
@@ -2423,7 +2494,7 @@
                     coin.collected = true;
                     const points = activePowerup === 'double' ? coin.value * 2 : coin.value;
                     score += points;
-                    gameData.totalCoins++;
+                    if(practiceGoal===null)gameData.totalCoins++;
                     refillNitro(activePowerup === 'double' ? 60 : 30);
                     playSound('collect');
                     triggerHaptic('coin'); // Mobile haptic feedback
@@ -2475,6 +2546,7 @@
                 }
             }
 
+            if(practiceGoal!==null&&distance>=practiceGoal)return finishPractice(true);
             updateHUD();
         }
 
@@ -2864,7 +2936,7 @@
 
             drawBackground();
             if(sprintDate)drawTimingLines();
-            if(bestDrive)drawPaceTruck();
+            if(bestDrive&&practiceGoal===null)drawPaceTruck();
             drawObstacles();
             drawCollectibles();
             drawPowerups();
@@ -2892,7 +2964,8 @@
             hudElements.distance.textContent = sprintDate ? `${Math.ceil(1000-distance)}m left` : Math.floor(distance) + 'm';
             hudElements.level.textContent = sprintDate ? `${Math.ceil(nitro * 100/nitroCapacity)}%` : level;
             if (sprintDate) {
-                if(bestSplits)updatePaceRail();
+                if(practiceGoal!==null)splitDisplay.textContent=`Practice · ${Math.ceil(practiceGoal-distance)}m to clear`;
+                else if(bestSplits)updatePaceRail();
                 compactNitro.style.setProperty('--fuel',hudElements.level.textContent);
                 compactNitro.textContent = `Nitro ${hudElements.level.textContent}`;
             }
@@ -3168,6 +3241,7 @@
         }
 
         function stepRace() {
+            if(sprintDate&&practiceGoal===null)rememberTick();
             raceTime += FRAME_DURATION;
             // Apply slow motion effect with deterministic frame counting
             let shouldUpdate = true;

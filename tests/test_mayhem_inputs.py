@@ -16,7 +16,8 @@ for (const hz of [30,60,90,120,144]) {
     const noop = ()=>{};
     const context = {
         frameRequest:null, lastFrameTime:null, frameDebt:0, raceTime:0, FRAME_DURATION:1000/60,
-        gameState:'playing', slowMotion:{active:false}, render:noop, processInput:noop,
+        gameState:'playing', sprintDate:'2026-12-15', practiceGoal:null, slowMotion:{active:false}, render:noop, processInput:noop,
+        rememberTick(){assert.equal(Math.round(context.raceTime/context.FRAME_DURATION),ticks)},
         updateEffects:noop, updateGame:()=>ticks++,
         requestAnimationFrame(fn){const id={fn}; pending.add(id); return id},
         cancelAnimationFrame(id){pending.delete(id)}
