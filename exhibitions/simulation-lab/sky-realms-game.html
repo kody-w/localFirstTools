@@ -751,7 +751,12 @@
             setTimeout(() => {
                 document.getElementById('loadingScreen').style.display = 'none';
                 document.getElementById('mainMenu').style.display = 'block';
-                if (location.hash==='#cloud-run') {
+                if (guestCircuit) {
+                    try { history.replaceState(null,'',location.pathname+location.search); } catch {}
+                    startGame('trial',true);
+                } else if (location.hash.startsWith('#course=')) {
+                    document.getElementById('controlHint').textContent='Invalid Apex course. Choose a standard game instead.';
+                } else if (location.hash==='#cloud-run') {
                     try { history.replaceState(null,'',location.pathname+location.search); } catch {}
                     startGame('flight',true);
                 } else if (location.hash.startsWith('#pilot-v1=')) {
@@ -769,7 +774,25 @@
             }, 2000);
         }
 
-        const route = [[0,-10],[0,-38],[8,-38],[8,26],[-8,26],[-8,-10]];
+        function apexCircuit(code){
+            const match=/^AC1-(6|9|12)-((?:[0-9a-o]{2}){1,64})$/i.exec(code);
+            if(!match)return null;
+            const gates=[[0,-10]];
+            let px=0,pz=6,duration=2;
+            for(let i=0;i<match[2].length;i+=2){
+                const [x,z]=Array.from(match[2].slice(i,i+2),v=>(parseInt(v,36)-12)*4);
+                if(Math.hypot(x,z)>48)return null;
+                const distance=Math.hypot(x-px,z-pz);
+                duration+=distance/Number(match[1])||1;
+                if(duration>180)return null;
+                if(distance)gates.push([x*1.25,(z-6)*1.25-10]);
+                px=x;pz=z;
+            }
+            return gates;
+        }
+        const guestCircuit=location.hash.startsWith('#course=')?apexCircuit(location.hash.slice(8)):null;
+        const route = guestCircuit || [[0,-10],[0,-38],[8,-38],[8,26],[-8,26],[-8,-10]];
+        const chartRadius=Math.max(42,...route.flat().map(Math.abs));
         const lapKey = 'sky-realms:circuit:v1';
         const chart = document.getElementById('minimap').getContext('2d');
         const split = document.getElementById('circuit');
@@ -778,16 +801,16 @@
         let rival=null, pendingRival=null;
         function validLap(replay){
             return Number.isFinite(replay?.time) && replay.time>0 && Array.isArray(replay.splits) &&
-                replay.splits.length === route.length-1 &&
+                replay.splits.length === 5 &&
                 replay.splits.every((s,i,a)=>Number.isFinite(s) && s>(a[i-1] || 0) && s<replay.time) &&
                 Array.isArray(replay.points) && replay.points.length <= 1801 &&
                 replay.points.every((p,i,a)=>Array.isArray(p) && (p.length===3 || (p.length===4 && Math.abs(p[3])<500)) && p.every(Number.isFinite) &&
                     (i ? p[0]>a[i-1][0] : p[0]===0) && p[0]<=replay.time && Math.abs(p[1])<500 && Math.abs(p[2])<500);
         }
         try {
-            const saved = Number(localStorage.getItem(lapKey));
+            const saved = guestCircuit?0:Number(localStorage.getItem(lapKey));
             if (saved > 0 && Number.isFinite(saved)) best = saved;
-            const replay = JSON.parse(localStorage.getItem(lapKey + ':replay'));
+            const replay = guestCircuit?null:JSON.parse(localStorage.getItem(lapKey + ':replay'));
             if (replay?.time === best && validLap(replay)) {
                 recordLap = replay;
             }
@@ -898,7 +921,7 @@
 
         function updateCircuit(now) {
             const {x,z} = player.position;
-            const entry=finish ? null : gateEntry();
+            const entry=finish ? null : gateEntry(guestCircuit?1.1:2.1);
             if (entry!==null) {
                 const crossed=now-(1-entry)*pilotStep*1000;
                 const point=previousPilot.clone().lerp(player.position,entry);
@@ -919,7 +942,7 @@
                         best = seconds;
                         recordLap = {...lap,time:seconds};
                         updateLapActions();
-                        try {
+                        if(!guestCircuit)try {
                             localStorage.setItem(lapKey, String(best));
                             localStorage.setItem(lapKey + ':replay', JSON.stringify(recordLap));
                         } catch { addChatMessage('Sky Circuit', 'Could not store the full replay.'); }
@@ -949,12 +972,13 @@
             const distance = Math.round(Math.hypot(x-gate.position.x,z-gate.position.z));
             const record = rival ? `Rival ${rival.time.toFixed(2)}s` : best < Infinity ? `Gold ring · Best ${best.toFixed(2)}s` : 'Enter the gold ring';
             const bearing = guideToGate(x,z);
-            split.textContent = started === null ? `Sky Circuit · ${bearing}${distance}m\n${finish || record}` :
+            split.textContent = started === null ? `${guestCircuit?'Apex Circuit':'Sky Circuit'} · ${bearing}${distance}m\n${finish || record}` :
                 `${target ? `Gate ${target}/${route.length-1}` : 'Finish'} · ${bearing}${distance}m\n${elapsed.toFixed(2)}s${comparison}`;
             chart.clearRect(0,0,360,360);
             chart.save();
             chart.translate(180,180);
-            chart.scale(156/Math.max(42, Math.abs(x), Math.abs(z)),156/Math.max(42, Math.abs(x), Math.abs(z)));
+            const size=156/Math.max(chartRadius,Math.abs(x),Math.abs(z));
+            chart.scale(size,size);
             chart.beginPath();
             for (const [gx,gz] of route) chart.lineTo(gx,gz);
             chart.closePath();
@@ -1152,7 +1176,7 @@
             for (let i = 0; i < 20; i++) {
                 const height = 12 + (i*7%13)*3;
                 const width = 12 + i*3%9, depth = 12 + i*5%7;
-                const x = (i%2 ? 1 : -1)*(27 + i*17%41);
+                const x = (i%2 ? 1 : -1)*(guestCircuit?83:27 + i*17%41);
                 const z = Math.floor(i/2)*20-90;
                 const buildingGeometry = new THREE.BoxGeometry(width,height,depth);
                 const uv = buildingGeometry.attributes.uv;
@@ -1568,7 +1592,7 @@
         const lapSectors=document.getElementById('lap-sectors');
         function showLapReport(times,previous){
             pauseSky();
-            document.getElementById('pause-title').textContent='Sky Circuit';
+            document.getElementById('pause-title').textContent=guestCircuit?'Apex Circuit · Session best only':'Sky Circuit';
             document.getElementById('sky-progress').textContent=finish;
             const benchmark=previous && [...previous.splits,previous.time];
             if(rival)document.getElementById('sky-progress').textContent+=`\n${paceDelta(times.at(-1)-rival.time)} vs rival`;
@@ -2077,7 +2101,7 @@
         let pauseAt = 0, pausedDuration = 0, restoreMouse = false;
         function pauseSky() {
             if (gameState !== 'playing') return;
-            document.getElementById('lap-files').hidden=!timeTrial||!!drill;
+            document.getElementById('lap-files').hidden=!timeTrial||!!drill||!!guestCircuit;
             updateLapActions();
             document.getElementById('clear-rival').hidden=!rival;
             lapNote.textContent=rival?`Rival: ${rival.time.toFixed(2)}s`:'';
@@ -2130,8 +2154,9 @@
                     resetFlight();
                     addChatMessage('Cloud Run','Fly through five gold rings and return to Skyport. Altitude is automatic.');
                 }else{
+                    if(guestCircuit)gate.scale.set(.55,1,.55);
                     resetLap();
-                    addChatMessage('Sky Circuit','Enter the gold ring. No storm or traffic. Pause to restart.');
+                    addChatMessage('Sky Circuit',guestCircuit?'Apex layout: run each turn, then return to gold. No timed waits. Session records only.':'Enter the gold ring. No storm or traffic. Pause to restart.');
                 }
             }
             gameState = 'playing';
