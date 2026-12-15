@@ -55,6 +55,9 @@
         #eclipse-disc:not([hidden]) { position:static; display:block; width:min(100%,280px); height:auto; margin:auto }
         #eclipse-disc[hidden] { display:none }
         #eclipse-label { display:block; color:#ffcd98 }
+        #totality-map { position:static; display:block; width:min(100%,640px); height:auto; margin:10px auto;
+            cursor:crosshair; pointer-events:auto; touch-action:manipulation }
+        #totality-info { display:block; color:#bee2f3 }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -1013,6 +1016,11 @@
             <button id="sunset" class="secondary">Next sunset</button>
             <button id="next-eclipse" class="secondary" hidden>Next eclipse</button>
             <button id="global-totality" class="secondary" hidden>Next totality anywhere</button>
+            <div id="totality-survey" hidden>
+                <canvas id="totality-map" width="256" height="128" tabindex="0" aria-label="Totality duration. Tap or use arrows to inspect a site."></canvas>
+                <output id="totality-info"></output>
+                <button id="totality-longest" class="secondary">Longest sampled totality</button>
+            </div>
             <canvas id="eclipse-disc" width="400" height="240" hidden aria-label="Apparent stellar disc behind the parent planet"></canvas>
             <span id="eclipse-label"></span>
             <div id="eclipse-times" hidden></div>
@@ -1751,6 +1759,7 @@
         document.getElementById('sunset').onclick = ()=>findHorizon(false);
         forecastNow.onclick = ()=>setForecast(0);
         forecastApply.onclick = ()=>{
+            totalitySurvey.hidden=true;
             const seconds = forecast.valueAsNumber;
             advanceOrbits(seconds*60);
             elapsedSimulatedYears += seconds*YEARS_PER_SECOND;
@@ -2041,7 +2050,7 @@
         };
         const rowWeights=Array.from({length:128},(_,y)=>Math.sin((y+.5)*Math.PI/128));
         const globeWeight=256*rowWeights.reduce((a,b)=>a+b,0);
-        function scanShadow(offset,pixels=null){
+        function scanShadow(offset,pixels=null,counts=null){
             const sun=new THREE.Vector3(),parent=new THREE.Vector3();
             forecastSun(offset*60,sun,parent);
             const r=focusedObject.geometry.parameters.radius;
@@ -2063,7 +2072,10 @@
                     const dot=d-r*(u+v),limb=Math.sqrt(Math.max(0,(sd-s*s)*(pd-p*p)));
                     if(dot<=limb-s*p)continue;
                     const total=dot>=limb+s*p && p*p*sd>=s*s*pd;
-                    if(total)area+=rowWeights[y];
+                    if(total){
+                        area+=rowWeights[y];
+                        if(counts)counts[y*256+x]++;
+                    }
                     if(pixels){
                         const index=(y*256+x)*4;
                         pixels[index]=total?79:255;
@@ -2082,6 +2094,63 @@
             return {site,area:area/globeWeight,hasTotal};
         }
         let totalityFrame=null;
+        const totalitySurvey=document.getElementById('totality-survey');
+        const totalityMap=document.getElementById('totality-map');
+        const totalityInfo=document.getElementById('totality-info');
+        function showTotalitySurvey(counts,first,last,peak){
+            const step=Number(forecast.step);
+            const c=totalityMap.getContext('2d');
+            const image=c.createImageData(256,128);
+            let max=0,longest=0,x=peak.site.x,y=peak.site.y;
+            for(let i=0;i<counts.length;i++){
+                if(counts[i]>max){
+                    max=counts[i];
+                    longest=i;
+                }
+            }
+            for(let i=0;i<counts.length;i++){
+                const t=counts[i]/max;
+                image.data.set(t?[75+180*t,36+192*t,174-60*t,255]:[9,24,45,255],4*i);
+            }
+            function select(px,py,move=true){
+                x=(px+256)%256;
+                y=Math.max(0,Math.min(127,py));
+                const count=counts[y*256+x];
+                if(move){
+                    const normal=surfaceNormal((x+.5)/256,(y+.5)/128);
+                    let nearest=peak.offset,gap=Infinity;
+                    if(count)for(let i=first;i<=last;i++){
+                        const offset=i*step,delta=Math.abs(offset-peak.offset);
+                        if(delta<gap&&eclipseAt(offset*60,normal)?.type==='Total'){
+                            gap=delta;
+                            nearest=offset;
+                        }
+                    }
+                    setForecast(nearest);
+                    inspectSurface(x,y);
+                }
+                c.putImageData(image,0,0);
+                c.beginPath();c.arc(x+.5,y+.5,3,0,Math.PI*2);
+                c.lineWidth=2;c.strokeStyle='#061121';c.stroke();
+                c.lineWidth=1;c.strokeStyle='#fff';c.stroke();
+                totalityInfo.textContent=`+${(first*step).toFixed(2)}–${(last*step).toFixed(2)} Myr · Violet to gold: longer totality · Site ${x},${y}: `+
+                    (count?`~${Math.round(count*step*1e6).toLocaleString()} years`:'No totality sampled')+
+                    ` · ${(step*1e6).toLocaleString()}-year samples`;
+            }
+            totalitySurvey.hidden=false;
+            totalityMap.onclick=e=>{
+                const rect=totalityMap.getBoundingClientRect();
+                select(Math.floor((e.clientX-rect.left)*256/rect.width),Math.floor((e.clientY-rect.top)*128/rect.height));
+            };
+            totalityMap.onkeydown=e=>{
+                const move={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+                if(!move)return;
+                e.preventDefault();
+                select(x+move[0],y+move[1]);
+            };
+            document.getElementById('totality-longest').onclick=()=>select(longest%256,Math.floor(longest/256));
+            select(x,y,false);
+        }
         function cancelTotalitySearch(){
             if(totalityFrame===null)return;
             cancelAnimationFrame(totalityFrame);
@@ -2093,16 +2162,18 @@
             if(totalityFrame!==null)return cancelTotalitySearch();
             stopForecast();
             const step=Number(forecast.step);
-            let i=Math.round(forecast.valueAsNumber/step),skip=scanShadow(i*step).hasTotal,peak=null;
+            const counts=new Uint16Array(256*128);
+            let i=Math.round(forecast.valueAsNumber/step),skip=scanShadow(i*step).hasTotal,peak=null,first=null;
             globalTotality.textContent='Cancel search';
             function search(){
                 const until=performance.now()+7;
                 while(++i<dayAngles.length){
-                    const offset=i*step,event=scanShadow(offset);
+                    const offset=i*step,event=scanShadow(offset,null,skip?null:counts);
                     if(!event.hasTotal){
                         skip=false;
                         if(peak)break;
                     }else if(!skip&&(!peak||event.area>peak.area)){
+                        first??=i;
                         peak={...event,offset};
                     }
                     if(performance.now()>=until){
@@ -2119,6 +2190,7 @@
                 setForecast(peak.offset);
                 inspectSurface(peak.site.x,peak.site.y);
                 if(!nightVisible&&horizon.hidden)atlasLight.click();
+                showTotalitySurvey(counts,first,i-1,peak);
                 forecastEvent.textContent=`Totality · +${peak.offset.toFixed(2)} Myr · ~${(peak.area*100).toFixed(2)}% of the moon at peak coverage`;
             }
             totalityFrame=requestAnimationFrame(search);
@@ -2225,6 +2297,7 @@
             ctx.stroke();
         }
         function openAtlas(x,y) {
+            totalitySurvey.hidden=true;
             const image = focusedObject.material.map.image;
             atlasMap.width = image.width;
             atlasMap.height = image.height;
