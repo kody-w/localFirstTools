@@ -885,6 +885,16 @@
             letter-spacing: 1px;
             z-index: 100;
         }
+        #tour-nav { pointer-events:auto; margin-top:8px }
+        #tour-story { display:block; color:#c4f9ff; line-height:1.45; margin-bottom:6px }
+        #tour-nav button { padding:9px 12px }
+        body.touring #info > :not(#tour-nav), body.touring #view-mode,
+        body.touring #back-btn, body.touring #click-hint { display:none }
+        @media (max-width: 768px) {
+            body.touring #detail-panel, body.touring .data-controls { display:none }
+            #info { z-index:15 }
+            body.touring #info { top:6px; left:6px; right:6px; max-width:none }
+        }
     </style>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
@@ -944,6 +954,12 @@
         <div id="system-stats"></div>
         <div id="elapsed-time" aria-live="off">Elapsed: 0 years</div>
         <button id="share-seed" class="secondary" hidden></button>
+        <nav id="tour-nav" aria-label="Guided orbit tour">
+            <span id="tour-story" role="status"></span>
+            <button id="tour-prev" hidden>Previous</button>
+            <button id="tour-next">Take a flight</button>
+            <button id="tour-end" class="secondary" hidden>Exit</button>
+        </nav>
     </div>
 
     <div id="view-mode">Orbiting: <span id="view-target"></span></div>
@@ -1090,7 +1106,6 @@
         let targetLookAt = null;
         let isTransitioning = false;
         let starData = null;
-        let cameraOffset = null; // Store offset from focused object
         let isPaused = false; // Pause state
         let transitionProgress = 0; // For camera easing
         let isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -1632,6 +1647,10 @@
         // SOLAR SYSTEM GENERATION
         // ========================================
         function clearSystem() {
+            resetFlight();
+            targetCameraPosition = targetLookAt = null;
+            isTransitioning = false;
+            document.body.classList.remove('transitioning');
             // Clear old system
             if (star) {
                 scene.remove(star);
@@ -1680,7 +1699,6 @@
             // Reset view
             currentView = 'system';
             focusedObject = null;
-            cameraOffset = null;
             document.getElementById('detail-panel').classList.remove('visible');
             document.getElementById('back-btn').classList.remove('visible');
             document.getElementById('view-mode').classList.remove('visible');
@@ -1874,8 +1892,52 @@
         // ========================================
         // CAMERA TRANSITIONS
         // ========================================
+        const flightStory = document.getElementById('tour-story');
+        const flightNext = document.getElementById('tour-next');
+        const flightPrev = document.getElementById('tour-prev');
+        const flightExit = document.getElementById('tour-end');
+        let stops = [], stopIndex = -1;
+
+        function resetFlight() {
+            stops = [];
+            stopIndex = -1;
+            document.body.classList.remove('touring');
+            flightStory.textContent = '';
+            flightPrev.hidden = flightExit.hidden = true;
+            flightNext.textContent = 'Take a flight';
+        }
+
+        function flyTo(index) {
+            if (!stops.length) {
+                stops.push([star, `${starData.systemName} · Start at the star. Its size sets the green orbital band in this simulation.`]);
+                for (const p of planets) {
+                    const climate = isInHabitableZone(p.dist) ? 'in the green band' :
+                        p.dist < starData.scale * 4 ? 'inside the band’s inner edge' : 'beyond the green band';
+                    stops.push([p.mesh, `${p.data.name} · ${p.data.type === 'gas' ? 'Gas giant' : 'Rocky world'} ${climate}. Moons: ${p.moons.length}.${p.data.hasRings ? ' Look for the tilted rings.' : ''}`]);
+                    if (p.moons.length) {
+                        const m = p.moons[0];
+                        stops.push([m.mesh, `${m.data.name} · Watch ${p.data.name} from its first moon. Drag to change the viewing angle.`]);
+                    }
+                }
+            }
+            if (index >= stops.length) return returnToSystemView();
+            const [object, story] = stops[index];
+            stopIndex = index;
+            document.body.classList.add('touring');
+            flightStory.textContent = `${index+1} / ${stops.length} · ${story}`;
+            flightPrev.hidden = flightExit.hidden = false;
+            flightPrev.disabled = index === 0;
+            flightNext.textContent = index === stops.length-1 ? 'Finish' : 'Next';
+            isTransitioning = false;
+            focusOnObject(object, object.userData.type);
+        }
+        flightNext.onclick = () => flyTo(stopIndex+1);
+        flightPrev.onclick = () => flyTo(stopIndex-1);
+        flightExit.onclick = () => returnToSystemView();
+
         function focusOnObject(object, viewType) {
             if (isTransitioning) return;
+            if (stopIndex >= 0 && stops[stopIndex][0] !== object) resetFlight();
 
             isTransitioning = true;
             document.body.classList.add('transitioning');
@@ -1905,7 +1967,7 @@
             } else if (viewType === 'moon') {
                 const moonPos = new THREE.Vector3();
                 object.getWorldPosition(moonPos);
-                const distance = data.radius * 15;
+                const distance = Math.max(controls.minDistance, data.radius * 15);
 
                 targetPos = new THREE.Vector3(
                     moonPos.x + distance,
@@ -1937,22 +1999,22 @@
             document.getElementById('view-target').textContent = data.name;
             document.getElementById('back-btn').classList.add('visible');
 
-            // Enable auto-rotate for nice orbit view
-            setTimeout(() => {
-                controls.autoRotate = true;
-                controls.autoRotateSpeed = 0.5;
-            }, 1500);
+            controls.autoRotate = false;
         }
 
         function returnToSystemView() {
-            if (isTransitioning) return;
+            if (isTransitioning && stopIndex < 0) return;
+            if (stopIndex >= 0) {
+                resetFlight();
+                flightNext.focus({preventScroll:true});
+            }
 
             isTransitioning = true;
             document.body.classList.add('transitioning');
 
             currentView = 'system';
             focusedObject = null;
-            cameraOffset = null; // Reset offset
+            transitionProgress = 0;
             controls.autoRotate = false;
 
             targetCameraPosition = new THREE.Vector3(0, 150, 300);
@@ -2123,21 +2185,27 @@
 
             // Camera transition with easing
             if (targetCameraPosition && targetLookAt) {
+                if (focusedObject) {
+                    const position = focusedObject.getWorldPosition(new THREE.Vector3());
+                    const drift = position.clone().sub(targetLookAt);
+                    targetCameraPosition.add(drift);
+                    camera.position.add(drift);
+                    controls.target.add(drift);
+                    targetLookAt.copy(position);
+                }
                 // EaseOutCubic: t => 1 - Math.pow(1 - t, 3)
                 transitionProgress = Math.min(transitionProgress + 0.015, 1);
                 const eased = 1 - Math.pow(1 - transitionProgress, 3);
-                const lerpFactor = 0.02 + eased * 0.08; // Smooth acceleration
+                const lerpFactor = transitionProgress === 1 ? 1 : 0.02 + eased * 0.08;
 
                 camera.position.lerp(targetCameraPosition, lerpFactor);
                 controls.target.lerp(targetLookAt, lerpFactor);
 
                 // Check if close enough
                 if (camera.position.distanceTo(targetCameraPosition) < 1) {
-                    // Store the offset from focused object when transition completes
                     if (focusedObject) {
-                        const objectPos = new THREE.Vector3();
-                        focusedObject.getWorldPosition(objectPos);
-                        cameraOffset = camera.position.clone().sub(objectPos);
+                        controls.autoRotateSpeed = 0.5;
+                        controls.autoRotate = true;
                     }
                     transitionProgress = 0;
                     targetCameraPosition = null;
@@ -2148,16 +2216,13 @@
             }
 
             // If focused on a moving object, update camera to follow it
-            if (focusedObject && currentView !== 'system' && !isTransitioning && cameraOffset) {
+            if (focusedObject && currentView !== 'system' && !isTransitioning) {
                 const objectPos = new THREE.Vector3();
                 focusedObject.getWorldPosition(objectPos);
 
-                // Update camera position to maintain offset from object
-                const targetCamPos = objectPos.clone().add(cameraOffset);
-                camera.position.lerp(targetCamPos, 0.1);
-
-                // Update controls target to look at object
-                controls.target.lerp(objectPos, 0.1);
+                // Move with the orbit without undoing the user's zoom or rotation.
+                camera.position.add(objectPos).sub(controls.target);
+                controls.target.copy(objectPos);
             }
 
             controls.update();
@@ -2513,7 +2578,8 @@
         // Enhanced keyboard shortcuts
         document.addEventListener('keydown', (e) => {
             // Don't handle if typing in an input
-            if (e.target.tagName === 'INPUT') return;
+            if (e.target.tagName === 'INPUT' ||
+                (e.target.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' '))) return;
 
             const key = e.key.toLowerCase();
 
