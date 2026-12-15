@@ -1746,7 +1746,7 @@
             c.restore();
         }
 
-        function landOnSurface(planet, x=0, z=0, survey=null) {
+        function landOnSurface(planet, x=0, z=0, survey=null, photo=null) {
             STATE.transitioning = true;
             document.getElementById('loading').style.opacity = 1;
             
@@ -1756,7 +1756,8 @@
                 surfaceGroup.visible = true;
                 
                 generateSurfaceTerrain(planet);
-                landing=survey?{x:survey.x,z:survey.z}:{x,z};
+                landing=survey?{x:survey.x,z:survey.z}:photo?{x:photo[6],z:photo[7]}:{x,z};
+                if(photo)[x,z]=photo;
                 landingRelay.anchor(landing.x>9992?landing.x-5:landing.x+5,landing.z>9992?landing.z-5:landing.z+5);
                 surfaceGroup.add(landingRelay);
                 if(survey)startSurvey(survey.completed);
@@ -1795,6 +1796,12 @@
                 controls.maxDistance = 20;
                 controls.maxPolarAngle = Math.PI / 2 - 0.1; // Don't go below ground
                 controls.target.copy(STATE.player.position);
+                if(photo){
+                    const [,,yaw,theta,phi,radius]=photo;
+                    STATE.player.rotation.y=yaw;
+                    camera.position.setFromSphericalCoords(radius,phi,theta).add(controls.target);
+                    switchView=radius===.1;
+                }
                 
                 document.getElementById('scale-val').textContent = "SURFACE EXPLORATION";
                 document.getElementById('crumb-surface').style.display = 'block';
@@ -2175,7 +2182,21 @@
             return match;
         }
         const validSeed = value => /^\d{1,10}$/.test(String(value)) && Number(value) <= 4294967295;
+        function validPhoto(pose,match){
+            if(!Array.isArray(pose)||pose.length!==8||!pose.every(Number.isFinite)||!match?.[4])return false;
+            const [x,z,yaw,theta,phi,radius,hx,hz]=pose;
+            return Math.round(x)===Number(match[4])&&Math.round(z)===Number(match[5])&&
+                [x,z,hx,hz].every(n=>Math.abs(n)<=9999)&&Number.isInteger(hx)&&Number.isInteger(hz)&&
+                Math.abs(yaw)<=Math.PI&&Math.abs(theta)<=Math.PI&&phi>=0&&phi<=Math.PI/2&&
+                (radius===.1||radius>=5&&radius<=20);
+        }
         async function restoreLocation(hash) {
+            const url=new URL(location.href);
+            const view=url.searchParams.get('photo');
+            if(view!==null){
+                url.searchParams.delete('photo');
+                history.replaceState(null,'',url);
+            }
             const match = parseLocation(hash);
             if (!match || match[1] === 'galaxy') return;
             const star = starData[Number(match[2])];
@@ -2192,11 +2213,13 @@
             await settled();
             if (match[1] === 'surface') {
                 const survey=match[6]?{x:Number(match[6]),z:Number(match[7]),completed:Number(match[8])}:null;
-                landOnSurface(planet,Number(match[4]||0),Number(match[5]||0),survey);
+                const pose=view?.split(',').map(Number);
+                landOnSurface(planet,Number(match[4]||0),Number(match[5]||0),survey,validPhoto(pose,match)?pose:null);
             }
         }
-        function travel(seed, hash) {
+        function travel(seed, hash,photo=null) {
             const url = new URL(location.href);
+            if(validPhoto(photo,parseLocation(hash)))url.searchParams.set('photo',photo.join(','));
             url.searchParams.set('seed', String(seed));
             url.hash = hash;
             if (seed === STATE.seed) {
@@ -2250,9 +2273,9 @@
             }
             return (crc^-1)>>>0;
         }
-        function saveTravelPNG(canvas,name,hash){
+        function saveTravelPNG(canvas,name,hash,photo){
             // Keep the ASCII waypoint immediately after IHDR so importing never decodes image pixels.
-            const payload=new TextEncoder().encode(pngKey+JSON.stringify(waypoint(hash)));
+            const payload=new TextEncoder().encode(pngKey+JSON.stringify({...waypoint(hash),photo}));
             const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
             view.setUint32(0,payload.length-4);
             chunk.set(payload,4);
@@ -2300,7 +2323,11 @@
             c.fillText(`SEED ${STATE.seed}  /  ${Math.round(STATE.player.position.y-1)} m  /  IMPORT PNG TO RETURN`,18,65,photo.width/unit-36);
             c.fillStyle='#e0f6ff';c.font='16px monospace';
             c.fillText(hash,18,94,photo.width/unit-36);
-            saveTravelPNG(photo,`surface-${STATE.seed}-${STATE.currentPlanet.name}.png`,hash);
+            const {x,z}=STATE.player.position,yaw=STATE.player.rotation.y;
+            const {theta,phi,radius}=new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+            const zoom=STATE.cameraMode==='FIRST_PERSON'?.1:THREE.MathUtils.clamp(radius,5,20);
+            saveTravelPNG(photo,`surface-${STATE.seed}-${STATE.currentPlanet.name}.png`,hash,
+                [x,z,Math.atan2(Math.sin(yaw),Math.cos(yaw)),theta,phi,zoom,landing.x,landing.z]);
         };
         document.getElementById('export-btn').addEventListener('click', () => {
             const data = JSON.stringify(waypoint(locationHash()), null, 2);
@@ -2321,7 +2348,7 @@
                 if (!data || data.version !== 1 || !Number.isInteger(data.seed) || !validSeed(data.seed) || typeof data.location !== 'string' || !parseLocation(data.location)) {
                     throw new Error('Invalid travel data. Import a version 1 universe export.');
                 }
-                travel(data.seed, data.location);
+                travel(data.seed, data.location,data.photo);
             } catch (error) {
                 document.getElementById('status').textContent = 'Import failed: ' + error.message;
             }
