@@ -21,6 +21,11 @@ require('node:vm').runInThisContext(
   section('function checkpoint()', 'function loadGame()') +
   section('function finishLab()', 'function updateMinimap()') + `
   assert.equal(saveSlot(),'apex_save');
+  const pinned={best:80,positions:Array(93).fill(125)};
+  assert.deepEqual(courseGhost(pinned,1).at(-1),{t:1,p:[1.25,1.25,1.25]});
+  assert.equal(courseGhost(pinned,2),null);
+  pinned.positions[1]=10000;
+  assert.equal(courseGhost(pinned,1),null);
   const plotted=plotCourse([[0,-6],[0,-6],[9,6]],6);
   assert(validRoute(plotted));
   assert.deepEqual(plotted.map(({t})=>t),[0,1,3,4,6.5,7.5]);
