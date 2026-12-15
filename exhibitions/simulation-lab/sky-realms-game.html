@@ -472,8 +472,8 @@
             <button class="menuButton" id="island-flight" onclick="startGame('flight')">Cloud Run · Fly 5 islands</button>
             <button class="menuButton" id="daily-flight" onclick="startGame('daily')">Daily Cloud Run · UTC</button>
             <button class="menuButton" id="plan-flight">Plan an island route</button>
-            <button id="open-ghost" class="menuButton">Race ghost JSON</button>
-            <input id="ghost-file" type="file" accept=".json,application/json" hidden>
+            <button id="open-ghost" class="menuButton">Race ghost JSON / PNG</button>
+            <input id="ghost-file" type="file" accept=".json,application/json,.png,image/png" hidden>
             <p id="ghost-note" role="status"></p>
             <button id="customize" class="menuButton" onclick="showCustomization()">Flight suit</button>
             <p id="controlHint" aria-live="polite">WASD move · Space jump · B emotes<br>Or connect a controller and press A</p>
@@ -554,10 +554,11 @@
                 <button onclick="returnToMenu()">Leave flight</button>
                 <div id="lap-files" hidden>
                     <button id="export-lap">Export best ghost</button>
+                    <button id="ghost-card">Save best as race PNG</button>
                     <button id="export-twin" hidden>Export all 3 ghosts</button>
                     <button id="apex-lap">Try best in Apex ↗</button>
-                    <button id="import-lap">Load rival JSON</button>
-                    <input hidden type="file" id="lap-file" accept=".json,application/json">
+                    <button id="import-lap">Load rival JSON / PNG</button>
+                    <input hidden type="file" id="lap-file" accept=".json,application/json,.png,image/png">
                     <p id="lap-note" role="status"></p>
                     <button id="race-rival" hidden>Restart against rival</button>
                     <button id="clear-rival" hidden>Restart against best</button>
@@ -1902,9 +1903,31 @@
                 (!daily||dailyFlight(data.day).every(([x,,z],i)=>data.points.some(([t,px,pz])=>
                     t===(data.splits[i]??data.time)&&Math.hypot(x-px,z-pz)<=9.001)));
         }
+        const ghostKey='tEXtSkyRealmsGhost\0';
+        function pngCRC(bytes){
+            let crc=-1;
+            for(const byte of bytes){
+                crc^=byte;
+                for(let bit=0;bit<8;bit++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+            }
+            return (crc^-1)>>>0;
+        }
         async function readGhost(file,allowSeries=false){
-            if(file.size>(allowSeries?768:256)*1024)return null;
             try{
+                if(file.type==='image/png'||/\.png$/i.test(file.name)){
+                    const header=await file.slice(0,256*1024+64).arrayBuffer();
+                    const view=new DataView(header),length=view.getUint32(33)+4;
+                    if(view.getUint32(0)!==0x89504e47||view.getUint32(4)!==0x0d0a1a0a||
+                        view.getUint32(8)!==13||view.getUint32(12)!==0x49484452||
+                        length+41>header.byteLength)return null;
+                    const payload=new Uint8Array(header,37,length);
+                    if(view.getUint32(37+length)!==pngCRC(payload))return null;
+                    const text=new TextDecoder().decode(payload);
+                    if(!text.startsWith(ghostKey))return null;
+                    file=new Blob([text.slice(ghostKey.length)]);
+                    allowSeries=false;
+                }
+                if(file.size>(allowSeries?768:256)*1024)return null;
                 const data=JSON.parse(await file.text());
                 if(allowSeries&&data?.format==='sky-twin-v1'){
                     return Array.isArray(data.stages)&&data.stages.length===twinStages.length&&
@@ -1922,7 +1945,7 @@
             const saved=await readGhost(file,true);
             if(read!==lapRead||gameState!=='menu'||!hangar.hidden||planner.open)return;
             if(!saved){
-                document.getElementById('ghost-note').textContent='Choose a complete Sky Realms ghost under 256 KB or Twin Circuit series under 768 KB.';
+                document.getElementById('ghost-note').textContent='Choose an original race PNG, a ghost JSON under 256 KB or Twin Circuit series under 768 KB.';
                 return;
             }
             twinRivals=saved.format==='sky-twin-v1'?saved.stages:null;
@@ -1941,6 +1964,7 @@
         };
         function updateLapActions(){
             document.getElementById('export-lap').disabled=islandFlight?!flightGhost:!recordLap?.points.length;
+            document.getElementById('ghost-card').disabled=document.getElementById('export-lap').disabled;
             document.getElementById('apex-lap').hidden=islandFlight;
             document.getElementById('apex-lap').disabled=!recordLap?.points.length;
         }
@@ -1964,10 +1988,62 @@
         function downloadGhost(name,data){
             const link=document.createElement('a');
             link.download=name;
-            link.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));
+            link.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data],{type:'application/json'}));
             link.click();
             setTimeout(()=>URL.revokeObjectURL(link.href),1000);
         }
+        document.getElementById('ghost-card').onclick=()=>{
+            const json=bestGhostJSON(),{time,points,splits}=JSON.parse(json);
+            const canvas=document.createElement('canvas');
+            canvas.width=1080;canvas.height=720;
+            const c=canvas.getContext('2d');
+            c.fillStyle='#071325';c.fillRect(0,0,1080,720);
+            c.save();
+            c.translate(336,348);
+            c.beginPath();c.rect(-300,-300,600,600);c.clip();
+            if(islandFlight){
+                islandAtlas??=photographIslands();
+                c.scale(1,-1);c.drawImage(islandAtlas,-300,-300);c.scale(1,-1);
+            }
+            c.fillStyle=islandFlight?'#06122680':'#112943';c.fillRect(-300,-300,600,600);
+            const gates=islandFlight?flightPath.map(([x,,z])=>[x,z]):route;
+            const radius=islandFlight?300:Math.max(chartRadius,...points.map(([,x,z])=>Math.max(Math.abs(x),Math.abs(z))))+3;
+            const scale=300/radius;
+            c.beginPath();
+            for(const [,x,z] of points)c.lineTo(x*scale,z*scale);
+            c.lineJoin='round';c.strokeStyle='#031124';c.lineWidth=10;c.stroke();
+            c.strokeStyle='#6ffff4';c.lineWidth=5;c.stroke();
+            for(const [x,z] of gates){
+                c.beginPath();c.arc(x*scale,z*scale,10,0,2*Math.PI);
+                c.fillStyle='#ffcd72';c.fill();c.strokeStyle='#031124';c.lineWidth=3;c.stroke();
+            }
+            c.restore();
+            const label=(text,y,size,color='#e5f8ff')=>{
+                c.fillStyle=color;c.font=`bold ${size}px monospace`;c.fillText(text,680,y,365);
+            };
+            label('SKY REALMS  /  GHOST',82,26,'#7cfaff');
+            label(islandFlight?'CLOUD RUN':guestCircuit?'APEX CIRCUIT':'SKY CIRCUIT',144,43);
+            label(flightDay||`${splits.length+1} LEGS`,188,26,'#ffcd72');
+            label(`${time.toFixed(2)}s`,287,79);
+            label('LEG TIMES',356,24,'#7cfaff');
+            const times=[...splits,time],step=Math.ceil(times.length/6);
+            for(let i=0;i<times.length;i+=step){
+                const end=Math.min(times.length,i+step);
+                const seconds=times[end-1]-(times[i-1]??0);
+                label(`${step===1?i+1:`${i+1}-${end}`}   /   ${seconds.toFixed(2)}s`,402+44*i/step,27);
+            }
+            c.font='bold 23px monospace';c.fillStyle='#7cfaff';
+            c.fillText('RACE THIS LINE  /  OPEN THE ORIGINAL PNG IN SKY REALMS > RACE GHOST',36,697,1008);
+            const payload=new TextEncoder().encode(ghostKey+json);
+            const chunk=new Uint8Array(payload.length+8),view=new DataView(chunk.buffer);
+            view.setUint32(0,payload.length-4);
+            chunk.set(payload,4);
+            view.setUint32(payload.length+4,pngCRC(payload));
+            canvas.toBlob(blob=>{
+                if(!blob){lapNote.textContent='Could not save image. Export a ghost JSON instead.';return}
+                downloadGhost(`sky-ghost-${time.toFixed(2)}s.png`,new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:'image/png'}));
+            },'image/png');
+        };
         exportTwin.onclick=()=>{
             if(!twinStages.every(stage=>stage.lap))return;
             const stages=twinStages.map(({code,lap})=>({format:'sky-layout-v1',course:code,...lap}));
