@@ -188,6 +188,7 @@ const reducedMotion=true, document={getElementById:()=>({style:{}})};
 const updateHealth=()=>{}, updateScore=()=>{}, showUpgradeScreen=()=>upgrades++;
 require('node:vm').runInThisContext(
   section('const waveEvents=', 'function spawnSquad(') +
+  section('function timeInside(', 'function scoreChase(') +
   section('function updateRelay(', '// ═') + `
   scheduleWaveEvent(()=>scheduleWaveEvent(()=>state.enemies.push({}),500),3000);
   advanceWave(2);
@@ -210,5 +211,15 @@ require('node:vm').runInThisContext(
   assert.deepEqual(progress,[4,0,2,6]);
   assert.equal(state.player.shields,120);
   assert.equal(cooldown,0);
+  relay.visible=true;
+  state.player.position.x=3;
+  hold=0;
+  updateRelay(.1,5,0);
+  assert(Math.abs(hold-.05)<1e-9);
+  updateRelay(2.91);
+  state.player.position.x=5;
+  updateRelay(.1,3,0);
+  assert.equal(state.score,1000);
+  assert(!relay.visible);
 `);
 """], input=PAGE.read_text(), text=True, check=True)
