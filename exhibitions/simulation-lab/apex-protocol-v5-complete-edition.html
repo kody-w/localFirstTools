@@ -7821,6 +7821,44 @@
             menuSetup=next;
             showMenu();
         };
+        function makeProjectors(){
+            const material=new THREE.ShaderMaterial({
+                transparent:true,depthWrite:false,
+                uniforms:{clock:{value:0}},
+                vertexShader:`
+                    varying vec2 panel;
+                    varying vec2 size;
+                    varying vec3 tint;
+                    void main(){
+                        vec3 dims=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+                        size=abs(normal.y)>.5 ? dims.xz : (abs(normal.x)>.5 ? dims.zy : dims.xy);
+                        panel=uv;
+                        tint=instanceColor;
+                        gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);
+                    }`,
+                fragmentShader:`
+                    varying vec2 panel;
+                    varying vec2 size;
+                    varying vec3 tint;
+                    uniform float clock;
+                    void main(){
+                        vec2 p=panel*size;
+                        vec2 edge=min(p,size-p);
+                        float aa=max(.002,fwidth(p.x)+fwidth(p.y));
+                        float rail=1.-smoothstep(.016,.016+aa,min(edge.x,edge.y));
+                        float bracket=(1.-smoothstep(.18,.18+aa,max(edge.x,edge.y)))*
+                            (1.-smoothstep(.045,.045+aa,min(edge.x,edge.y)));
+                        vec2 cell=abs(fract(p*2.+.5)-.5)*.5;
+                        float grid=(1.-smoothstep(.003,.003+aa,min(cell.x,cell.y)))*(1.-smoothstep(.035,.12,aa));
+                        float scan=1.-smoothstep(.0,.10,abs(panel.y-fract(clock*.24)));
+                        float base=exp(-p.y*5.);
+                        float energy=rail+.9*bracket+.26*grid+.34*scan+.65*base;
+                        float fade=smoothstep(.45,1.8,1./gl_FragCoord.w);
+                        gl_FragColor=vec4(tint*(.8+energy)+vec3(.38*bracket),min(.86,.075+energy*.61)*fade);
+                    }`
+            });
+            return new THREE.InstancedMesh(new THREE.BoxGeometry(),material,160);
+        }
         function beginLab(){
             elapsed=cursor=nextVote=0;recordAt=0;votes=[0,0,0];modifier=-1;
             track=[];replay=[];
@@ -7835,12 +7873,12 @@
                 }
                 echo.visible=false;
             }
+            if(!setup.map || !setup.items.length)return;
             if(!landmarks){
-                landmarks=new THREE.InstancedMesh(new THREE.BoxGeometry(),
-                    new THREE.MeshBasicMaterial({transparent:true,opacity:.45,wireframe:true}),160);
+                landmarks=makeProjectors();
                 scene.add(landmarks);
             }
-            landmarks.count=setup.map?setup.items.length:0;
+            landmarks.count=setup.items.length;
             for(let i=0;i<landmarks.count;i++){
                 const {x,z,type}=setup.items[i];
                 const [w,h,d]={wall:[4,4,1],pillar:[1.5,7,1.5],cover:[3,1.4,2],enemy:[1,2,1]}[type];
@@ -7860,6 +7898,7 @@
             track=[];
         }
         function updateLab(dt){
+            if(landmarks?.count && !reducedMotion)landmarks.material.uniforms.clock.value+=dt;
             if(!setup.ghost && !setup.vote)return;
             elapsed+=dt;
             let status='';
