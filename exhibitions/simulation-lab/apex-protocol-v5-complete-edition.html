@@ -1496,6 +1496,11 @@
                 <input type="range" id="sprint-time" min="0" max="12" step="0.01" aria-label="Review chase time" aria-describedby="sprint-position">
                 <div id="sprint-position" aria-live="off"></div>
                 <button type="button" id="sprint-miss" hidden></button>
+                <div id="sprint-gaps" hidden>
+                    <button type="button" id="gap-prev">Previous gap</button>
+                    <button type="button" id="gap-next">Next gap</button>
+                </div>
+                <div id="gap-window"></div>
                 <button type="button" id="sprint-setback" hidden></button>
                 <div>
                     <button type="button" id="sprint-play">Play</button>
@@ -9872,6 +9877,12 @@
         };
         function drawContactChart(time){
             paintContact(contactChart,time,Number(reviewTime.max),contacts,sprintLegs);
+            if(replayLeg?.gap){
+                const c=contactChart.getContext('2d'),scale=contactChart.width/Number(reviewTime.max);
+                c.fillStyle='#fff';
+                for(const t of [replayLeg.start,replayLeg.end])c.fillRect(Math.min(contactChart.width-4,t*scale),0,4,68);
+                c.fillRect(replayLeg.start*scale,2,(replayLeg.end-replayLeg.start)*scale,4);
+            }
         }
         function paintContact(canvas,time,duration,spans,legs){
             const c=canvas.getContext('2d'),w=canvas.width;
@@ -10194,7 +10205,12 @@
             practiceRouteFrames=null;
             practiceLeg.textContent='Return to full trial';
             let worst=.005,selected=-1,tip=percent===100?'Perfect tracking. Every leg was inside 3 m.':'Less than 0.01s lost per leg.';
+            const gapWindow=document.getElementById('gap-window');
+            gapWindow.textContent='';
+            sprintLoop.textContent='Loop leg';
             function chooseLeg(i){
+                gapWindow.textContent='';
+                sprintLoop.textContent='Loop leg';
                 const {t,cue}=sprintLegs[i],next=sprintLegs[i+1].t;
                 stopSprintReplay();
                 replayLeg={start:t,end:next};
@@ -10300,22 +10316,44 @@
             document.getElementById('sprint-total').textContent=`${percent>=75?'Cleared':'Target 75%'} · ${chaseTime.toFixed(2)} / ${Number(total.toFixed(2))}s in range · Best ${chaseBest}%`;
             document.getElementById('sprint-tip').textContent=tip;
             gameOver();
-            let start=0,longest=0,midpoint=0;
+            const gaps=[];
+            let start=0,longest=0,largest=0,index=-1;
             for(const interval of [...contacts,{start:total,end:total}]){
                 const duration=interval.start-start;
-                if(duration>longest){
-                    longest=duration;
-                    midpoint=start+duration/2;
+                if(duration>=.005){
+                    if(duration>longest){
+                        longest=duration;
+                        largest=gaps.length;
+                    }
+                    gaps.push({start,end:interval.start});
                 }
                 start=interval.end;
             }
-            missButton.hidden=longest<.005;
+            missButton.hidden=!gaps.length;
+            document.getElementById('sprint-gaps').hidden=gaps.length<2;
             missButton.textContent=`Longest gap · ${longest.toFixed(2)}s outside 3 m`;
-            missButton.onclick=()=>{
-                chooseLeg(sprintLegs.findIndex(frame=>frame.t>midpoint)-1);
+            function reviewGap(i){
+                index=(i+gaps.length)%gaps.length;
+                const gap=gaps[index],midpoint=(gap.start+gap.end)/2;
+                stopSprintReplay();
+                replayLeg={start:Math.max(0,gap.start-1),end:Math.min(total,gap.end+1),gap:true};
+                sprintLoop.disabled=false;
+                sprintLoop.textContent='Loop gap';
+                splits.querySelectorAll('button').forEach((button,j)=>button.setAttribute('aria-pressed',
+                    String(sprintLegs[j].t<=midpoint&&midpoint<sprintLegs[j+1].t)));
+                gapWindow.textContent=`Gap ${index+1}/${gaps.length} · ${gap.start.toFixed(2)}–${gap.end.toFixed(2)}s · ${(gap.end-gap.start).toFixed(2)}s lost`;
+                if(!fullTrial){
+                    const {start,end}=replayLeg;
+                    practiceRouteFrames=end-start<total?practiceClip(guestRoute,start,end):null;
+                    practiceLeg.textContent=`Practice gap ${index+1} · ${(end-start).toFixed(2)}s`;
+                    practiceLeg.hidden=!practiceRouteFrames;
+                }
                 reviewTime.value=midpoint;
                 drawSprintTrace();
-            };
+            }
+            missButton.onclick=()=>reviewGap(largest);
+            document.getElementById('gap-prev').onclick=()=>reviewGap(index<0?gaps.length-1:index-1);
+            document.getElementById('gap-next').onclick=()=>reviewGap(index+1);
             if(selected>=0)chooseLeg(selected);
             else drawSprintTrace();
         }
