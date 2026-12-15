@@ -52,6 +52,9 @@
         #sky-track summary { cursor:pointer; color:#80e5ff; padding:8px }
         #sky-compass { display:block; position:static; width:min(100%,340px); height:auto; margin:auto; pointer-events:auto; cursor:crosshair }
         #sky-track p { font-size:13px; color:#bee2f3 }
+        #eclipse-disc:not([hidden]) { position:static; display:block; width:min(100%,280px); height:auto; margin:auto }
+        #eclipse-disc[hidden] { display:none }
+        #eclipse-label { display:block; color:#ffcd98 }
         #elapsed-time {
             margin-top: 10px;
             padding-top: 8px;
@@ -1003,6 +1006,9 @@
             <button id="day-peak" class="secondary">Highest sun</button>
             <button id="sunrise" class="secondary">Next sunrise</button>
             <button id="sunset" class="secondary">Next sunset</button>
+            <button id="next-eclipse" class="secondary" hidden>Next eclipse</button>
+            <canvas id="eclipse-disc" width="400" height="240" hidden aria-label="Apparent stellar disc behind the parent planet"></canvas>
+            <span id="eclipse-label"></span>
             <button id="forecast-now" class="secondary" hidden>Back to now</button>
             <button id="forecast-apply" hidden>Advance to preview</button>
             <div id="forecast-event" role="status"></div>
@@ -1690,7 +1696,7 @@
             setForecast(0);
         };
         const spinAxis = new THREE.Vector3(0,1,0);
-        function forecastSun(steps, direction=localSun) {
+        function forecastSun(steps, direction=localSun, parentDirection=null) {
             // Project the same nested orbits without advancing the simulation or its saves.
             const planet = planets.find(p=>p.mesh===focusedObject || p.mesh===focusedObject.parent);
             const angle = planet.angle+planet.speed*steps;
@@ -1699,9 +1705,15 @@
             if (planet.mesh!==focusedObject) {
                 const moon = planet.moons.find(m=>m.mesh===focusedObject);
                 const phase = moon.angle+moon.speed*steps;
-                direction.x -= Math.cos(phase)*moon.dist;
-                direction.z -= Math.sin(phase)*moon.dist;
-                direction.applyAxisAngle(spinAxis,-moon.mesh.rotation.y-.01*steps);
+                const dx=-Math.cos(phase)*moon.dist,dz=-Math.sin(phase)*moon.dist;
+                const rotation=-moon.mesh.rotation.y-.01*steps;
+                direction.x+=dx;
+                direction.z+=dz;
+                direction.applyAxisAngle(spinAxis,rotation);
+                if(parentDirection){
+                    parentDirection.set(dx,0,dz).applyAxisAngle(spinAxis,rotation);
+                    return direction;
+                }
             }
             return direction.normalize();
         }
@@ -1710,6 +1722,64 @@
         const chartSun=new THREE.Vector3();
         const dayAngles=new Float64Array(Math.round(forecast.max/forecast.step)+1);
         const dayBearings=new Float64Array(dayAngles.length);
+        const eclipses=new Float64Array(dayAngles.length);
+        const eclipseButton=document.getElementById('next-eclipse');
+        const eclipseDisc=document.getElementById('eclipse-disc');
+        const eclipseLabel=document.getElementById('eclipse-label');
+        const siteStar=new THREE.Vector3(),siteParent=new THREE.Vector3();
+        function eclipseAt(steps,normal){
+            // Unlike the global daylight map, apparent discs depend on observer parallax.
+            const radius=focusedObject.geometry.parameters.radius;
+            forecastSun(steps,siteStar,siteParent);
+            siteStar.addScaledVector(normal,-radius);
+            siteParent.addScaledVector(normal,-radius);
+            const sd=siteStar.length(),pd=siteParent.length();
+            if(pd>=sd || siteStar.dot(normal)<=0 || siteParent.dot(normal)<=0)return null;
+            const sun=Math.asin(Math.min(1,star.geometry.parameters.radius/sd));
+            const planet=Math.asin(Math.min(1,focusedObject.parent.geometry.parameters.radius/pd));
+            const gap=siteStar.angleTo(siteParent);
+            if(!sun || !planet || gap>=sun+planet)return null;
+            const type=planet>=gap+sun?'Total':sun>=gap+planet?'Annular':'Partial';
+            return {type,sun,planet,gap};
+        }
+        function showEclipse(normal){
+            const moon=focusedObject.userData.type==='moon';
+            eclipseButton.hidden=!moon;
+            const event=moon&&eclipseAt(forecast.valueAsNumber*60,normal);
+            eclipseDisc.hidden=!event;
+            eclipseLabel.textContent=event?`${event.type} eclipse by ${focusedObject.parent.userData.data.name} · dashed outline marks the star. Horizon art does not show eclipses.`:'';
+            if(!event)return;
+            const c=eclipseDisc.getContext('2d');
+            const scale=100/Math.max(event.sun,event.planet+event.gap);
+            const right=siteStar.clone().cross(normal).normalize();
+            const up=right.clone().cross(siteStar).normalize();
+            const angle=Math.atan2(-siteParent.dot(up),siteParent.dot(right));
+            c.fillStyle='#08132a';c.fillRect(0,0,400,240);
+            c.shadowColor='#ff963e';c.shadowBlur=28;
+            c.beginPath();c.arc(200,120,event.sun*scale,0,2*Math.PI);c.fillStyle='#ffde87';c.fill();
+            c.shadowBlur=0;
+            c.beginPath();c.arc(200+scale*event.gap*Math.cos(angle),120+scale*event.gap*Math.sin(angle),scale*event.planet,0,2*Math.PI);
+            c.fillStyle='#040912';c.fill();c.strokeStyle='#5584aa';c.lineWidth=2;c.stroke();
+            c.setLineDash([4,5]);c.strokeStyle='#ffcd98';
+            c.beginPath();c.arc(200,120,event.sun*scale,0,2*Math.PI);c.stroke();
+            c.setLineDash([]);
+        }
+        eclipseButton.onclick=()=>{
+            stopForecast();
+            updateSun();
+            const step=Number(forecast.step);
+            let i=Math.round(forecast.valueAsNumber/step);
+            while(eclipses[i]>0)i++;
+            while(i<eclipses.length && !eclipses[i])i++;
+            if(i===eclipses.length){
+                forecastEvent.textContent='No further eclipse in this forecast.';
+                return;
+            }
+            let peak=i;
+            for(;eclipses[i]>0;i++)if(eclipses[i]>eclipses[peak])peak=i;
+            setForecast(peak*step);
+            forecastEvent.textContent=`Peak overlap · +${forecast.valueAsNumber.toFixed(2)} Myr`;
+        };
         const skyTrack=document.getElementById('sky-track');
         const skyCompass=document.getElementById('sky-compass');
         const east=new THREE.Vector3(),north=new THREE.Vector3();
@@ -1772,6 +1842,8 @@
                     const light=normal.dot(forecastSun(i*forecast.step*60,chartSun));
                     dayAngles[i]=Math.asin(THREE.MathUtils.clamp(light,-1,1));
                     dayBearings[i]=bearing(chartSun);
+                    const event=focusedObject.userData.type==='moon'&&eclipseAt(i*forecast.step*60,normal);
+                    eclipses[i]=event?event.sun+event.planet-event.gap:0;
                 }
                 dayKey=key;
             }
@@ -1800,6 +1872,8 @@
             c.stroke();
             c.fillStyle='#a7cde588';
             c.fillRect(0,h/2-1,w,2);
+            c.fillStyle='#ff98ed';
+            for(let i=0;i<=samples;i++)if(eclipses[i])c.fillRect(i*w/samples,0,2,8);
             c.fillStyle='#62fff4';
             c.fillRect(Math.min(w-5,Math.max(0,w*forecast.valueAsNumber/span-2)),0,5,h);
             const label=`Next ${span} million years · ${Math.round(100*lit/samples)}% daylight · Peak ${(best*180/Math.PI).toFixed(1)}° at +${peakOffset.toFixed(2)} Myr`;
@@ -1836,6 +1910,7 @@
             const normal=selectedNormal();
             const angle = Math.asin(THREE.MathUtils.clamp(normal.dot(localSun),-1,1))*180/Math.PI;
             drawDayChart(normal);
+            showEclipse(normal);
             const azimuth=bearing(localSun);
             const degrees=(azimuth*180/Math.PI+360)%360;
             const heading=['N','NE','E','SE','S','SW','W','NW'][Math.round(degrees/45)%8];
