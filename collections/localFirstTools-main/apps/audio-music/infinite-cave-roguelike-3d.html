@@ -339,6 +339,8 @@ canvas{display:block}
   <button id="resume">Resume</button>
   <button id="scout">Route to frontier</button>
   <button id="clear-route">Clear route</button>
+  <button id="camp">Save checkpoint</button>
+  <div id="camp-status" role="status"></div>
   <button id="retry">Restart this cave</button>
 </dialog>
 <div id="hint">Click to lock mouse<br><small>WASD Move · Mouse Look · Click Attack · E Use Item</small></div>
@@ -545,8 +547,8 @@ function spawnItems(floors){
   for(let i=0;i<cnt;i++){
     const p=floors[rng(floors.length)];
     if(map[p[1]][p[0]]!==T_FLOOR)continue;
-    if(layoutRandom()<.5)items.push({x:p[0]+.5,y:p[1]+.5,type:'gold',amt:rng(10)+floor*2+1,icon:'●',col:'#fd0',nm:'Gold'});
-    else{const k=IKEYS[rng(IKEYS.length)],d=ITEMS[k];items.push({x:p[0]+.5,y:p[1]+.5,type:k,icon:d.icon,col:d.color,nm:d.name})}
+    if(layoutRandom()<.5)items.push({id:i,x:p[0]+.5,y:p[1]+.5,type:'gold',amt:rng(10)+floor*2+1,icon:'●',col:'#fd0',nm:'Gold'});
+    else{const k=IKEYS[rng(IKEYS.length)],d=ITEMS[k];items.push({id:i,x:p[0]+.5,y:p[1]+.5,type:k,icon:d.icon,col:d.color,nm:d.name})}
   }
 }
 
@@ -561,11 +563,11 @@ function grantXP(amt){
 }
 
 // ===== GAME INIT =====
-function initGame(seed){
+function initGame(seed,depth=1){
   clearInputs();
   runSeed=seed??crypto.getRandomValues(new Uint32Array(1))[0];
   pauseBtn.hidden=useBtn.hidden=false;
-  floor=1;gtime=0;
+  floor=depth;gtime=0;
   player={x:0,y:0,a:0,hp:50,mhp:50,atk:5,def:2,spd:MOVE_SPD,lr:7,
     lv:1,xp:0,xpn:20,gold:0,inv:[],sel:0,atkCd:0,bob:0,regenT:0};
   msgs=[];parts=[];shake=0;dmgFlash=0;
@@ -1196,6 +1198,9 @@ function pauseRun(){
   if(state!=='playing')return;
   state='paused';clearInputs();
   drawSurvey();
+  document.getElementById('camp-status').textContent='';
+  const previous=readCamp();
+  document.getElementById('camp').textContent=previous?`Replace checkpoint · Cave ${previous.seed} F${previous.depth}`:'Save checkpoint';
   document.getElementById('report').textContent=`Cave ${runSeed} · Floor ${floor} · ${Math.floor(gtime)}s`;
   pauseBox.showModal();
 }
@@ -1267,6 +1272,71 @@ cv.addEventListener('touchend',e=>{
 },{passive:false});
 
 // ===== SCREENS =====
+const campKey='daily-descent:camp:v1';
+const creatureFields=['x','y','rx','ry','hp','timer','alertFlash','bob'];
+const campStatus=document.getElementById('camp-status');
+const loadCamp=document.createElement('button');
+loadCamp.hidden=true;title.append(loadCamp);
+function readCamp(raw){
+  try{
+    if(raw===undefined)raw=localStorage.getItem(campKey);
+    if(!raw||raw.length>100000)return;
+    const c=JSON.parse(raw),p=c.player;
+    const integer=(n,max)=>Number.isInteger(n)&&n>=0&&n<=max;
+    if(!integer(c.seed,4294967295)||!integer(c.depth,10000)||!c.depth||
+       !Number.isFinite(c.time)||c.time<0||!Array.isArray(c.fog)||c.fog.length!==MAP_H||
+       !c.fog.every(r=>typeof r==='string'&&r.length===MAP_W&&/^[01]+$/.test(r)))return;
+    if(!Array.isArray(p.inv)||p.inv.length>5||!p.inv.every(k=>IKEYS.includes(k))||
+       !integer(p.sel,4)||!integer(p.hp,p.mhp)||!p.hp||!integer(p.mhp,100000)||
+       !integer(p.lr,14)||!p.lr||p.spd<MOVE_SPD||p.spd>5.5||p.xpn<1||p.xp>=p.xpn||
+       p.x<0||p.x>=MAP_W||p.y<0||p.y>=MAP_H||
+       !['x','y','a','atk','def','spd','lv','xp','xpn','gold','atkCd','bob','regenT'].every(k=>Number.isFinite(p[k])&&Math.abs(p[k])<1e12))return;
+    if(!Array.isArray(c.loot)||c.loot.length>8+2*c.depth||!c.loot.every(i=>integer(i,7+2*c.depth))||
+       !Array.isArray(c.population)||c.population.length>45||!c.population.every(row=>Array.isArray(row)&&
+       row.length===creatureFields.length+1&&row.every(Number.isFinite)&&row[0]>=0&&row[0]<MAP_W&&row[1]>=0&&row[1]<MAP_H))return;
+    return c;
+  }catch{}
+}
+function showCamp(){
+  const c=readCamp();
+  loadCamp.hidden=!c;
+  if(c)loadCamp.textContent=`Continue cave ${c.seed} · Floor ${c.depth}`;
+}
+document.getElementById('camp').onclick=()=>{
+  const data={seed:runSeed,depth:floor,time:gtime,player:{...player,inv:player.inv.map(it=>it.type)},
+    fog:revealed.map(r=>r.join('')),target:trail[0],loot:items.map(it=>it.id),
+    population:enemies.map(e=>[...creatureFields.map(k=>e[k]),Number(e.alert)])};
+  try{
+    const raw=JSON.stringify(data);
+    if(!readCamp(raw))throw Error();
+    localStorage.setItem(campKey,raw);
+    document.getElementById('camp').textContent='Update checkpoint';
+    campStatus.textContent='Checkpoint saved on this device. Continue from the title screen.';
+  }catch{campStatus.textContent='Could not save. Resume to keep playing.'}
+};
+loadCamp.onclick=()=>{
+  const c=readCamp();
+  if(!c){showCamp();return}
+  initAudio();initGame(c.seed,c.depth);
+  if(!canMove(c.player.x,c.player.y,.2)||c.population.length!==enemies.length){
+    state='title';pauseBtn.hidden=useBtn.hidden=true;loadCamp.textContent='Checkpoint incompatible';loadCamp.disabled=true;return;
+  }
+  for(const k of Object.keys(player))if(k!=='inv')player[k]=c.player[k];
+  player.inv=c.player.inv.map(type=>({type,icon:ITEMS[type].icon,col:ITEMS[type].color,nm:ITEMS[type].name}));
+  gtime=c.time;
+  revealed=c.fog.map(row=>Uint8Array.from(row,Number));
+  const remaining=new Set(c.loot);
+  items=items.filter(it=>remaining.has(it.id));
+  enemies.forEach((e,i)=>{
+    creatureFields.forEach((k,j)=>e[k]=c.population[i][j]);
+    e.alert=!!c.population[i].at(-1);
+  });
+  lastPTile=[Math.floor(player.x),Math.floor(player.y)];
+  distMap=dijkstra(...lastPTile);
+  if(Array.isArray(c.target)&&c.target.length===2&&c.target.every(Number.isInteger))setTrail(routeTo(...c.target));
+  code.value=String(runSeed);title.style.display='none';render();pauseRun();
+};
+showCamp();
 document.getElementById('sb').addEventListener('click',()=>{
   if(code.value&&(!/^\d+$/.test(code.value)||Number(code.value)>4294967295)){
     code.setCustomValidity('Use a number from 0 to 4294967295.');code.reportValidity();return;
