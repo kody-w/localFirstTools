@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-14T23:57:55.254Z_
+_Generated: 2026-12-16T01:51:06.845Z_
 
-- **Total**: 753
-- **Pass**: 510 (67.7%)
-- **Fail**: 243
-- **Avg load time**: 2643ms
+- **Total**: 754
+- **Pass**: 510 (67.6%)
+- **Fail**: 244
+- **Avg load time**: 2708ms
 
 ## Failing apps
 
@@ -25,7 +25,7 @@ _Generated: 2026-12-14T23:57:55.254Z_
 | [`v2/apps/uncategorized/tesseract-4d-rotator.html`](https://kody-w.github.io/localFirstTools/v2/apps/uncategorized/tesseract-4d-rotator.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`workshop.html`](https://kody-w.github.io/localFirstTools/workshop.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught (in promise) Error: Error creating WebGL context. |
 | [`chrome-extension-build/apps/index-variants/index_slim_cloud.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/index-variants/index_slim_cloud.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
-| [`v2/apps/simulations/apex-protocol-v3f-polish.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/apex-protocol-v3f-polish.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
+| [`exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html`](https://kody-w.github.io/localFirstTools/exhibitions/simulation-lab/apex-protocol-v5-complete-edition.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`aquarium-at-night.html`](https://kody-w.github.io/localFirstTools/aquarium-at-night.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`chrome-extension-build/apps/games/drone-simulator.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/games/drone-simulator.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html) | `load_timeout` 12000ms |
@@ -70,8 +70,7 @@ _Generated: 2026-12-14T23:57:55.254Z_
 | [`v2/apps/uncategorized/picasso-bowl.html`](https://kody-w.github.io/localFirstTools/v2/apps/uncategorized/picasso-bowl.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/simulations/pocket-universe.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/pocket-universe.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`v2/apps/uncategorized/procedural-spider-ik.html`](https://kody-w.github.io/localFirstTools/v2/apps/uncategorized/procedural-spider-ik.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
-| [`chrome-extension-build/apps/quantum-worlds/quantum-garden.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/quantum-worlds/quantum-garden.html) | `console.error` Permissions policy violation: unload is not allowed in this document.<br>`pageerror` plant.color.getHex is not a function
-QuantumGarden.broadcastPlant (http://localh |
+| [`exhibitions/simulation-lab/quantum-garden.html`](https://kody-w.github.io/localFirstTools/exhibitions/simulation-lab/quantum-garden.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/uncategorized/quantum-ninja.html`](https://kody-w.github.io/localFirstTools/v2/apps/uncategorized/quantum-ninja.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/simulations/reality-corruption-simulator.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/reality-corruption-simulator.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/visual_art/fractal-city-builder.html`](https://kody-w.github.io/localFirstTools/v2/apps/visual_art/fractal-city-builder.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
@@ -79,7 +78,7 @@ QuantumGarden.broadcastPlant (http://localh |
 | [`v2/apps/simulations/runecraft-3d.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/runecraft-3d.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`apps/development/session-recorder.html`](https://kody-w.github.io/localFirstTools/apps/development/session-recorder.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`silent-library.html`](https://kody-w.github.io/localFirstTools/silent-library.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
-| [`chrome-extension-build/apps/games/sky-realms-game.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/games/sky-realms-game.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
+| [`exhibitions/simulation-lab/sky-realms-game.html`](https://kody-w.github.io/localFirstTools/exhibitions/simulation-lab/sky-realms-game.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`sky-realms-game.html`](https://kody-w.github.io/localFirstTools/sky-realms-game.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`skybreak-dogfight.html`](https://kody-w.github.io/localFirstTools/skybreak-dogfight.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`apps/games/snake4.html`](https://kody-w.github.io/localFirstTools/apps/games/snake4.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
@@ -118,13 +117,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v86-master/examples/async_load.html` | 12228 |
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12070 |
-| `v2/apps/audio_music/audio-reactive-fractal.html` | 12062 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12057 |
-| `exhibitions/the-arcade/pulse-garden.html` | 12029 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12028 |
-| `v2/apps/uncategorized/3d-file-explorer.html` | 12028 |
-| `apps/games/nexus.html` | 12027 |
-| `exhibitions/the-arcade/slow-light-aquarium.html` | 12027 |
-| `chrome-extension-build/apps/education/pipboy-interface.html` | 12027 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12134 |
+| `apps/games/nexus.html` | 12054 |
+| `exhibitions/the-arcade/slow-light-aquarium.html` | 12048 |
+| `v2/apps/uncategorized/shader-playground.html` | 12043 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12043 |
+| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12042 |
+| `v2/apps/audio_music/audio-reactive-fractal.html` | 12039 |
+| `v2/apps/creative_tools/mind-palace-3d.html` | 12039 |
+| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12038 |
+| `chrome-extension-build/apps/education/nexus.html` | 12038 |
