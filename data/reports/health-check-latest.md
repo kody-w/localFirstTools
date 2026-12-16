@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-16T01:51:06.845Z_
+_Generated: 2026-12-16T16:36:10.017Z_
 
 - **Total**: 754
 - **Pass**: 510 (67.6%)
 - **Fail**: 244
-- **Avg load time**: 2708ms
+- **Avg load time**: 2709ms
 
 ## Failing apps
 
@@ -117,13 +117,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12134 |
-| `apps/games/nexus.html` | 12054 |
-| `exhibitions/the-arcade/slow-light-aquarium.html` | 12048 |
-| `v2/apps/uncategorized/shader-playground.html` | 12043 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12110 |
+| `chrome-extension-build/apps/education/nexus.html` | 12082 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12057 |
+| `v86-master/examples/async_load.html` | 12055 |
+| `v2/apps/uncategorized/shader-playground.html` | 12054 |
+| `exhibitions/productivity-suite/mind-palace-3d.html` | 12048 |
+| `v2/apps/audio_music/audio-reactive-fractal.html` | 12047 |
+| `v2/apps/simulations/nano-banana-chat-app.html` | 12047 |
+| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12046 |
 | `chrome-extension-build/apps/education/pipboy-interface.html` | 12043 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12042 |
-| `v2/apps/audio_music/audio-reactive-fractal.html` | 12039 |
-| `v2/apps/creative_tools/mind-palace-3d.html` | 12039 |
-| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12038 |
-| `chrome-extension-build/apps/education/nexus.html` | 12038 |
