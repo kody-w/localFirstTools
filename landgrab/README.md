@@ -29,6 +29,51 @@ node landgrab/generate.mjs      # rescans all apps → index.json, llms.txt, sit
 The GitHub Action reruns this on every push that touches an app, so the public index is always live.
 
 ## Use the toolbelt (any AI assistant)
+
+### Drive LocalFirstOS
+
+The optional [terminal bridge](mcp/localfirsttools-mcp.mjs) opens a fresh visible Chromium
+window on [GitHub Pages](https://kody-w.github.io/localFirstTools/localfirstos.html).
+It uses Playwright over a local pipe, no browser profile, remote debugging port or model key.
+The browser is temporary. Export work before disconnecting. Use Node 20+ in a dedicated folder:
+
+```sh
+mkdir localfirst-driver && cd localfirst-driver
+curl -fLO https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/mcp/localfirsttools-mcp.mjs
+npm install playwright
+npx playwright install chromium
+node localfirsttools-mcp.mjs --terminal
+```
+
+Keep stdin open. Send one line, wait for one JSON response on stdout, then choose
+the next action. Use `--headless` for automation without a display. `--os=/absolute/path/LocalFirstOS.html`
+opens your own trusted exported desktop instead of Pages. This option takes an OS export,
+not a standalone project. Output files go into fresh subdirectories of the working directory.
+
+```text
+project
+{"job":{"name":"Kits","quantity":100,"quotes":[{"name":"A","unit":900,"fee":2000},{"name":"B","unit":800,"fee":11000}]}}
+project trace
+{"job":{"quantity":50,"brief":"Pilot order before rollout","tasks":[{"title":"Confirm sample date","owner":"Buyer","row":1}]}}
+{"export":"workspace"}
+open converter
+fill #calcInput 12 km to miles
+click #calculate button
+read #calcResult
+```
+
+For a coding agent with MCP, use absolute paths and enable the same session with:
+
+```json
+{"mcpServers":{"localfirsttools":{"command":"node","args":["/absolute/path/localfirsttools-mcp.mjs","--browser"]}}}
+```
+
+Use `drive_os` with exactly one of `command`, `job` or `export`. The [agent guide](SKILL.md)
+describes the observation loop, quote format and handoff. `stop` interrupts OS automation;
+it pauses the visual replay, not calculations already completed. No arbitrary JavaScript
+or destination URL is accepted by this bridge. Only use it with trusted agents and apps.
+
+### Catalog only
 ```json
 { "mcpServers": { "localfirsttools": { "command": "node", "args": ["landgrab/mcp/localfirsttools-mcp.mjs"] } } }
 ```
