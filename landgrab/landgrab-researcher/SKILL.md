@@ -50,6 +50,8 @@ never a list of ingredients. A better version of an existing repo fails this mis
    also requires `prior` (sources), `baseline`, `result`, `replay`, `limits` and
    `revision` (full 40-character Git commit). Include `repo` and `provenance` when
    known. Records are **unverified** until reviewed outside HQ. No automatic release.
+   For standalone web candidates use the [private packer](../README.md#start-beyond-the-catalog)
+   where compatible. Open the packed product without networking and exercise it.
    Only use the catalog experiments below when explicitly testing existing work.
 
 ## Connect once

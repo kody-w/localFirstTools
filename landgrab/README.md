@@ -7,6 +7,19 @@ invoke, and cite. Everything is **static + zero-server** (rides `raw.githubuserc
 
 **▶ Start at the [AI Landgrab HQ](https://kody-w.github.io/localFirstTools/landgrab/hq.html).**
 
+## Start beyond the catalog
+
+Give your coding agent the [researcher skill](landgrab-researcher/SKILL.md) and
+`research invent`. It starts with independent new product hypotheses, not app pairs.
+HQ accepts `research expedition <JSON>` or a private JSON file. It never runs imported code.
+For a reviewed offline web candidate with a committed `index.html`, use
+`node landgrab/pack-expedition.mjs REPO RECORD.json NEW_PRIVATE_DIRECTORY`.
+This reads the pinned Git snapshot, not working edits. It supports classic same-directory
+`<script src="app.js"></script>` and `<link rel="stylesheet" href="style.css">` tags,
+not modules or extra assets. Check `product.html` offline before handoff. Open
+`expedition.json` in HQ for review. Both files are **private plaintext**; never add
+them to this public tree. The packer does not push, run tests or certify a claim.
+
 ## The 10 flag-plants → what ships them
 | # | Landgrab move | Artifact |
 |---|---|---|
