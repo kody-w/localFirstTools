@@ -8,6 +8,9 @@ Load [`landgrab/SKILL.md`](landgrab/SKILL.md) to discover tools or operate Local
 Portable skill: https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/SKILL.md
 For browser control start with `join` using `drive_os`, the terminal bridge or `rapp.window`.
 
+For research, load [Landgrab Researcher](landgrab/landgrab-researcher/SKILL.md).
+Start with `research atlas`. Private review is not authorization to publish.
+
 ## Call the tools (MCP)
 Register the dependency-free MCP server, then use `search_tools` / `open_tool` / `list_categories`:
 ```json

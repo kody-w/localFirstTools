@@ -1,5 +1,9 @@
 # Prompt pack — grow the empire (#10)
 
+**Research comes before release.** For discovery work use the
+[Landgrab Researcher skill](landgrab-researcher/SKILL.md) and keep drafts private.
+The public deployment prompts below are for explicitly approved material only.
+
 Copy-paste prompts to expand LocalFirst Tools autonomously. Every new tool should be a single
 self-contained HTML file, get harness-verified, deploy to the repo, and auto-register in the
 public index (`node landgrab/generate.mjs`).

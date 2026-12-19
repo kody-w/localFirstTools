@@ -19,6 +19,10 @@ If asked only to join, stop after the read-only check. Do not run sample jobs.
 
 Desktop: https://kody-w.github.io/localFirstTools/localfirstos.html
 
+For Landgrab research, frontier exploration, prototype evaluation or a hill climb,
+load the companion [Landgrab Researcher skill](https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/landgrab-researcher/SKILL.md).
+Start with `research atlas`. Do not publish unreviewed work.
+
 ## 1. Pick the first connection you have
 
 | Available capability | Connect | Read-only check |
