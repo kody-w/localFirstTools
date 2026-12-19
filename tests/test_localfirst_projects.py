@@ -29,7 +29,18 @@ try { pw = require('playwright'); } catch { pw = require('playwright-core'); }
     const errors = [];
     p.on('pageerror', e => errors.push(e.message));
     await p.route('https://desk.test/**', r => r.fulfill({path:process.cwd()+new URL(r.request().url()).pathname}));
-    await p.goto('https://desk.test/localfirstos.html#projects');
+    await p.goto('https://desk.test/localfirstos.html#join');
+    await p.locator('#welcome[open]').waitFor();
+    const downloadSkill = p.waitForEvent('download');
+    await p.route('https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/SKILL.md',
+      r=>r.fulfill({path:process.cwd()+'/landgrab/SKILL.md',headers:{'Access-Control-Allow-Origin':'*'}}));
+    await p.click('#getSkill');
+    assert.equal(fs.readFileSync(await (await downloadSkill).path(),'utf8'),fs.readFileSync('landgrab/SKILL.md','utf8'));
+    const handshake = await p.evaluate(()=>rapp.cli('join'));
+    assert.equal(handshake.protocol,'rapp.window/1');
+    assert.deepEqual(handshake.windows,[]);
+    assert.equal(await p.locator('iframe').count(),0);
+    assert(await p.isVisible('#welcome'));
     const result = await p.evaluate(async () => {
       const api = await rapp.window.projects();
       return api.run({quantity:100,name:'Fleet',quotes:[
@@ -37,6 +48,7 @@ try { pw = require('playwright'); } catch { pw = require('playwright-core'); }
       ]});
     });
     assert.equal(result.rows[0].name,'Blue');
+    assert(!await p.isVisible('#welcome'));
     assert.equal(result.tasks.length,2);
     assert.match(result.trace.steps[1].detail,/\$910.00/);
     const frame = p.frameLocator('iframe');

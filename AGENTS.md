@@ -4,8 +4,9 @@
 fully **agent-consumable**. If you are an AI agent, start here.
 
 ## Give yourself the skill
-Load [`landgrab/SKILL.md`](landgrab/SKILL.md) — a drop-in skill that teaches you to discover and
-open any tool. Live: https://kody-w.github.io/localFirstTools/landgrab/SKILL.md
+Load [`landgrab/SKILL.md`](landgrab/SKILL.md) to discover tools or operate LocalFirstOS.
+Portable skill: https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/SKILL.md
+For browser control start with `join` using `drive_os`, the terminal bridge or `rapp.window`.
 
 ## Call the tools (MCP)
 Register the dependency-free MCP server, then use `search_tools` / `open_tool` / `list_categories`:

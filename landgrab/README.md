@@ -32,6 +32,14 @@ The GitHub Action reruns this on every push that touches an app, so the public i
 
 ### Drive LocalFirstOS
 
+[Invite an AI](https://kody-w.github.io/localFirstTools/localfirstos.html#join) ·
+[Portable SKILL.md](https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/SKILL.md)
+
+Copy the invite to a coding agent, or save the skill as `localfirst-tools/SKILL.md`
+under the agent's skills directory. Ask it to **join LocalFirstOS**. A successful `join`
+returns `rapp.window/1` and a window list without opening an app or reading project data.
+Browser access is required for operation; a link alone cannot connect to another tab.
+
 The optional [terminal bridge](mcp/localfirsttools-mcp.mjs) opens a fresh visible Chromium
 window on [GitHub Pages](https://kody-w.github.io/localFirstTools/localfirstos.html).
 It uses Playwright over a local pipe, no browser profile, remote debugging port or model key.
