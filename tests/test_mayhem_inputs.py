@@ -5,6 +5,38 @@ from pathlib import Path
 PAGE = Path(__file__).resolve().parents[1] / 'monster-truck-game.html'
 
 
+def test_decision_card_replays_and_can_diverge():
+    subprocess.run(['node', '-e', r"""
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const html=fs.readFileSync(0,'utf8');
+const part=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+const card=fs.readFileSync('assets/arcade/shelf-almost.png');
+const data=JSON.parse(card.subarray(53,41+card.readUInt32BE(33)).toString());
+const context={truck:{width:80,height:60},CONFIG:{STEERING_SPEED:8,MOVEMENT_SMOOTHING:.15},
+    horizon:162,hazardSizes:{barrier:[40,40],oil:[50,30],boulder:[60,60]}};
+require('node:vm').runInNewContext(
+    part('function checkCollision(', '// ============= RENDERING')+
+    part('function advanceFork(', 'function curateRace('),context);
+const first={tick:0,x:0,target:0,hit:false};
+const drive=(state,dir)=>context.advanceFork(state,dir,data.rows);
+const saved=[first];
+for(const input of data.inputs)saved.push(drive(saved.at(-1),Number(input)-1));
+assert.equal(saved.at(-1).tick,162);
+assert(!saved.some(p=>p.hit));
+const plans=context.forecast(first,data.rows);
+assert.equal(plans.length,100);
+assert(plans.some(path=>path.at(-1).hit)&&plans.some(path=>!path.at(-1).hit));
+const fork=saved[data.tick];
+assert.notEqual(drive(fork,-1).x,drive(fork,1).x);
+for(const path of context.forecast(fork,data.rows)){
+    assert.equal(path[0],fork);
+    assert(path.at(-1).hit||path.at(-1).tick===162);
+    assert(!path.slice(0,-1).some(p=>p.hit));
+}
+"""], input=PAGE.read_text(), cwd=PAGE.parent, text=True, check=True)
+
+
 def test_race_clock_is_independent_of_refresh_and_pause():
     subprocess.run(['node', '-e', r"""
 const assert = require('node:assert/strict');
