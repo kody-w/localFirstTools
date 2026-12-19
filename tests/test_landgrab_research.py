@@ -33,9 +33,20 @@ try { pw=require('playwright'); } catch { pw=require('playwright-core'); }
   const hq='https://desk.test/landgrab/hq.html';
   const viewer=await context.newPage(),agent=await context.newPage();
   await viewer.setViewportSize({width:390,height:844});
-  await viewer.goto(hq+'#frontier');
+  await viewer.goto(hq);
+  assert(await viewer.isVisible('#workshop'));
+  await viewer.click('[data-go=frontier]');
   await agent.goto('https://desk.test/localfirstos.html');
   const command=line=>agent.evaluate(line=>rapp.cli('research '+line),line);
+  assert.match((await command('invent')).mission,/greenfield/);
+  const idea={format:'landgrab-expedition-1',name:'<img src=x onerror=alert(1)>',stage:'candidate',
+    field:'Private field',problem:'Unknown',mechanism:'Synthetic',falsifier:'Baseline wins'};
+  await assert.rejects(command('expedition '+JSON.stringify(idea)),/Incomplete/);
+  idea.stage='hypothesis';
+  await command('expedition '+JSON.stringify(idea));
+  const saved=await command('invent');
+  assert.deepEqual(saved.records,[idea]);
+  assert.equal((await command('status')).reviews,0);
   const map=await command('atlas');
   assert(map.some(p=>p.count>0)&&map.some(p=>!p.count));
   await command('start');
@@ -60,7 +71,7 @@ try { pw=require('playwright'); } catch { pw=require('playwright-core'); }
   const event=agent.waitForEvent('download');
   await frame.locator('#seal').click();
   const buffer=fs.readFileSync(await (await event).path());
-  assert(!buffer.includes('Crossover scout')&&!buffer.includes(phrase));
+  assert(!buffer.includes('Crossover scout')&&!buffer.includes(phrase)&&!buffer.includes(idea.field));
   await viewer.click('[data-go=vault]');
   const file={name:'review.json',mimeType:'application/json',buffer};
   await viewer.fill('#pass',phrase+'x');
@@ -76,7 +87,9 @@ try { pw=require('playwright'); } catch { pw=require('playwright-core'); }
   assert(await viewer.isDisabled('#submit'));
   const trial=await viewer.evaluate(()=>landgrab.command('verify'));
   assert(trial.same&&trial.passed);
-  for(const name of ['atlas','frontier','laboratory','evidence','vault','registry','armory']){
+  assert.deepEqual((await viewer.evaluate(()=>landgrab.command('invent'))).records,[idea]);
+  assert.equal(await viewer.locator('#voyages img').count(),0);
+  for(const name of ['invent','atlas','frontier','laboratory','evidence','vault','registry','armory']){
    await viewer.click(`[data-go="${name}"]`);
    assert(await viewer.isVisible(`[data-v="${name}"]`));
    assert(await viewer.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name);

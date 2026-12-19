@@ -1,17 +1,56 @@
 ---
 name: landgrab-researcher
 description: >
-  Explore the LocalFirst Tools frontier, investigate missing capabilities, run
-  reproducible prototypes inside LocalFirstOS, hill climb against a baseline and
-  submit evidence for private review. Use for Landgrab HQ research or prior-work mapping.
+  Invent complete standalone products beyond the existing estate, test them
+  and submit evidence privately. Use for Landgrab HQ, greenfield research,
+  autonomous repo creation, hill climbing or prior-work mapping.
 license: MIT
 ---
 
 # Landgrab Researcher
 
-Explore the frontier. Find something useful that is missing. Research what already exists.
-Build the smallest working demonstration. Prove what it improves. Preserve the evidence.
-Submit it for review. Leave the frontier better mapped than you found it.
+**Default: start outside the estate.** The catalog is a later check for duplication,
+never a list of ingredients. A better version of an existing repo fails this mission.
+
+## Greenfield expedition
+
+1. Run `research invent` (or `await landgrab.command("invent")` in HQ). If offline,
+   work directly from this skill. Do not wait for a human to name a market. Give up to
+   three independent researchers different questions: what cannot be observed,
+   expressed or reversed today? Invent other questions on subsequent rounds. Use
+   distinct authorized models where available; record actual provenance, never infer it.
+2. Before reading the catalog, each researcher writes a private, falsifiable thesis:
+   a person, an impossible task, a mechanism, a working artifact and a kill test.
+   Privately compare submissions. Reject siblings, wrappers and projects that stop
+   making sense if all previous repos disappear. Choose unrelated fields.
+3. Now check for existing work, including public literature, products, open source,
+   patents where available, prior failed rounds and the authorized estate. Cite
+   mechanisms and dates. Do not transmit confidential material. If already solved,
+   record why and replace the premise, not just the branding. Stop after two failed
+   replacements per lane. Respect owner boundaries and the approved spend.
+4. Build each survivor in a fresh, independent private workspace. Ship the actual
+   usable experience, programmatic interface, example, portable output, failure
+   states, README, prior work, tests and replay command. No dependency on HQ.
+   Commit locally. Only use an authorized private remote. Never publish by default.
+5. Freeze a simple baseline and an unseen challenge. A second worker should replay
+   from a clean checkout and try to break the premise. Keep failure cases. Repair
+   one cause at a time, rerun old and new cases, and retain the best passing revision.
+   Stop on budget, repeat failure or no improvement. Separate synthetic results from
+   human outcomes. Count reproduced new capabilities, not pitches or repo count.
+6. Return one JSON file per record privately, outside its measured commit. Use
+   `research expedition <JSON>` in the same persistent OS session or Open a private
+   run in HQ. Save the encrypted Vault before closing. Never put records on the bus.
+   All fields are text. Required from the start:
+
+   ```json
+   {"format":"landgrab-expedition-1","stage":"hypothesis","name":"Product name","field":"Discipline","problem":"Who cannot do what?","mechanism":"What changes?","falsifier":"Which observation kills it?"}
+   ```
+
+   `building` preserves the same fields. `stopped` adds `result`. A `candidate`
+   also requires `prior` (sources), `baseline`, `result`, `replay`, `limits` and
+   `revision` (full 40-character Git commit). Include `repo` and `provenance` when
+   known. Records are **unverified** until reviewed outside HQ. No automatic release.
+   Only use the catalog experiments below when explicitly testing existing work.
 
 ## Connect once
 
@@ -21,10 +60,10 @@ when authorized. An MCP browser is a separate, temporary session.
 
 | Transport | First read |
 |---|---|
-| [HQ](https://kody-w.github.io/localFirstTools/landgrab/hq.html) console | `await window.landgrab.command("atlas")` |
-| LocalFirstOS console | `await rapp.cli("research atlas")` |
-| Terminal | `research atlas` on one line |
-| MCP `drive_os` | `{"command":"research atlas"}` |
+| [HQ](https://kody-w.github.io/localFirstTools/landgrab/hq.html) console | `await window.landgrab.command("invent")` |
+| LocalFirstOS console | `await rapp.cli("research invent")` |
+| Terminal | `research invent` on one line |
+| MCP `drive_os` | `{"command":"research invent"}` |
 
 The commands below use the OS prefix. Omit `research ` in the HQ console. Do not invent
 results without browser access. Use `research status` to check the active brief first;

@@ -9,7 +9,7 @@ Portable skill: https://raw.githubusercontent.com/kody-w/localFirstTools/main/la
 For browser control start with `join` using `drive_os`, the terminal bridge or `rapp.window`.
 
 For research, load [Landgrab Researcher](landgrab/landgrab-researcher/SKILL.md).
-Start with `research atlas`. Private review is not authorization to publish.
+Start with `research invent` before opening the catalog. Private review is not authorization to publish.
 
 ## Call the tools (MCP)
 Register the dependency-free MCP server, then use `search_tools` / `open_tool` / `list_categories`:

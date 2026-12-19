@@ -21,7 +21,7 @@ Desktop: https://kody-w.github.io/localFirstTools/localfirstos.html
 
 For Landgrab research, frontier exploration, prototype evaluation or a hill climb,
 load the companion [Landgrab Researcher skill](https://raw.githubusercontent.com/kody-w/localFirstTools/main/landgrab/landgrab-researcher/SKILL.md).
-Start with `research atlas`. Do not publish unreviewed work.
+Start with `research invent` before browsing the catalog. Do not publish unreviewed work.
 
 ## 1. Pick the first connection you have
 
