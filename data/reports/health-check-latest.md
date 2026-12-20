@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-19T11:20:59.865Z_
+_Generated: 2026-12-20T11:29:25.467Z_
 
 - **Total**: 755
-- **Pass**: 512 (67.8%)
-- **Fail**: 243
-- **Avg load time**: 2668ms
+- **Pass**: 511 (67.7%)
+- **Fail**: 244
+- **Avg load time**: 2720ms
 
 ## Failing apps
 
@@ -13,6 +13,7 @@ _Generated: 2026-12-19T11:20:59.865Z_
 |---|---|
 | [`apps/quantum-worlds/portal-hub.html`](https://kody-w.github.io/localFirstTools/apps/quantum-worlds/portal-hub.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/simulations/ant-farm-simulation.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/ant-farm-simulation.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
+| [`3d-asset-browser.html`](https://kody-w.github.io/localFirstTools/3d-asset-browser.html) | `console.error` Access to fetch at 'https://ambientcg.com/api/v2/full_json?type=3DModel&limit=60<br>`console.error` Failed to load resource: net::ERR_FAILED |
 | [`exhibitions/simulation-lab/3d-engine-v6-graphics.html`](https://kody-w.github.io/localFirstTools/exhibitions/simulation-lab/3d-engine-v6-graphics.html) | `pageerror` WebGL not supported |
 | [`v2/apps/simulations/evolution-simulator-3d.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/evolution-simulator-3d.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`chrome-extension-build/apps/games/feedShyworm4.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/games/feedShyworm4.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
@@ -111,19 +112,18 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 | [`train-compartment.html`](https://kody-w.github.io/localFirstTools/train-compartment.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`forest-floor.html`](https://kody-w.github.io/localFirstTools/forest-floor.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`glowworm-cave.html`](https://kody-w.github.io/localFirstTools/glowworm-cave.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
-| [`grandparents-kitchen.html`](https://kody-w.github.io/localFirstTools/grandparents-kitchen.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 
 ## 10 slowest loads
 
 | App | ms |
 |---|---|
-| `v86-master/examples/async_load.html` | 13267 |
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12081 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12060 |
-| `v2/apps/uncategorized/3d-file-explorer.html` | 12055 |
-| `exhibitions/the-arcade/pulse-garden.html` | 12035 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12031 |
-| `v2/apps/experimental_ai/complete-implementation.html` | 12031 |
-| `v2/apps/simulations/cellular-multiverse.html` | 12030 |
-| `chrome-extension-build/apps/education/nexus.html` | 12030 |
-| `v2/apps/uncategorized/shader-playground.html` | 12028 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12102 |
+| `v86-master/examples/async_load.html` | 12052 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12040 |
+| `chrome-extension-build/apps/education/nexus.html` | 12039 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12039 |
+| `v2/apps/uncategorized/shader-playground.html` | 12037 |
+| `v2/apps/experimental_ai/nexus.html` | 12037 |
+| `v2/apps/experimental_ai/pipboy-interface.html` | 12036 |
+| `exhibitions/the-arcade/slow-light-aquarium.html` | 12035 |
+| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12034 |
