@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-23T12:59:53.315Z_
+_Generated: 2026-12-24T13:04:00.111Z_
 
 - **Total**: 755
-- **Pass**: 513 (67.9%)
-- **Fail**: 242
-- **Avg load time**: 2675ms
+- **Pass**: 512 (67.8%)
+- **Fail**: 243
+- **Avg load time**: 2660ms
 
 ## Failing apps
 
@@ -13,6 +13,7 @@ _Generated: 2026-12-23T12:59:53.315Z_
 |---|---|
 | [`apps/quantum-worlds/portal-hub.html`](https://kody-w.github.io/localFirstTools/apps/quantum-worlds/portal-hub.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`v2/apps/simulations/ant-farm-simulation.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/ant-farm-simulation.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
+| [`3d-asset-browser.html`](https://kody-w.github.io/localFirstTools/3d-asset-browser.html) | `console.error` Access to fetch at 'https://ambientcg.com/api/v2/full_json?type=3DModel&limit=60<br>`console.error` Failed to load resource: net::ERR_FAILED |
 | [`exhibitions/simulation-lab/3d-engine-v6-graphics.html`](https://kody-w.github.io/localFirstTools/exhibitions/simulation-lab/3d-engine-v6-graphics.html) | `pageerror` WebGL not supported |
 | [`v2/apps/simulations/evolution-simulator-3d.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/evolution-simulator-3d.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`chrome-extension-build/apps/games/feedShyworm4.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/games/feedShyworm4.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
@@ -104,26 +105,25 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 | [`chrome-extension-build/apps/media/bothangles-ios-fixed.html`](https://kody-w.github.io/localFirstTools/chrome-extension-build/apps/media/bothangles-ios-fixed.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
 | [`chess-study.html`](https://kody-w.github.io/localFirstTools/chess-study.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`exhibitions/the-arcade/collaborative-music-garden.html`](https://kody-w.github.io/localFirstTools/exhibitions/the-arcade/collaborative-music-garden.html) | `console.error` THREE.WebGLRenderer: Error creating WebGL context.<br>`pageerror` Uncaught Error: Error creating WebGL context. |
+| [`v2/apps/simulations/colony-mind.html`](https://kody-w.github.io/localFirstTools/v2/apps/simulations/colony-mind.html) | `console.error` Blocked call to navigator.vibrate because user hasn't tapped on the frame or any<br>`console.error` Blocked call to navigator.vibrate because user hasn't tapped on the frame or any |
 | [`greenhouse-tropical.html`](https://kody-w.github.io/localFirstTools/greenhouse-tropical.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`diner-at-dawn.html`](https://kody-w.github.io/localFirstTools/diner-at-dawn.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`dream-cartographer.html`](https://kody-w.github.io/localFirstTools/dream-cartographer.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`train-compartment.html`](https://kody-w.github.io/localFirstTools/train-compartment.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`forest-floor.html`](https://kody-w.github.io/localFirstTools/forest-floor.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 | [`glowworm-cave.html`](https://kody-w.github.io/localFirstTools/glowworm-cave.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
-| [`grandparents-kitchen.html`](https://kody-w.github.io/localFirstTools/grandparents-kitchen.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
-| [`greenhouse-storm.html`](https://kody-w.github.io/localFirstTools/greenhouse-storm.html) | `console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr<br>`console.error` THREE.WebGLRenderer: A WebGL context could not be created. Reason:  Could not cr |
 
 ## 10 slowest loads
 
 | App | ms |
 |---|---|
-| `v86-master/examples/async_load.html` | 13369 |
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12070 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12054 |
-| `v2/apps/experimental_ai/complete-implementation.html` | 12052 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12044 |
-| `v2/apps/creative_tools/mind-palace-3d.html` | 12042 |
-| `exhibitions/the-arcade/pulse-garden.html` | 12034 |
-| `v2/apps/simulations/cellular-multiverse.html` | 12033 |
-| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12028 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12027 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12090 |
+| `v2/apps/uncategorized/3d-file-explorer.html` | 12068 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12034 |
+| `exhibitions/the-arcade/pulse-garden.html` | 12031 |
+| `v2/apps/simulations/nano-banana-chat-app.html` | 12030 |
+| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12029 |
+| `v2/apps/uncategorized/shader-playground.html` | 12029 |
+| `exhibitions/productivity-suite/mind-palace-3d.html` | 12027 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12027 |
+| `v2/apps/experimental_ai/complete-implementation.html` | 12025 |
