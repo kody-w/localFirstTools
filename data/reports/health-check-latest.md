@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-26T12:12:54.813Z_
+_Generated: 2026-12-27T12:27:31.514Z_
 
 - **Total**: 755
-- **Pass**: 512 (67.8%)
-- **Fail**: 243
-- **Avg load time**: 2667ms
+- **Pass**: 510 (67.5%)
+- **Fail**: 245
+- **Avg load time**: 2737ms
 
 ## Failing apps
 
@@ -117,13 +117,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12088 |
-| `v2/apps/experimental_ai/pipboy-interface.html` | 12054 |
-| `chrome-extension-build/apps/education/pipboy-interface.html` | 12052 |
-| `v2/apps/experimental_ai/complete-implementation.html` | 12047 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12043 |
-| `chrome-extension-build/apps/education/nexus.html` | 12040 |
-| `v86-master/examples/async_load.html` | 12036 |
-| `v2/apps/uncategorized/3d-file-explorer.html` | 12032 |
-| `v2/apps/uncategorized/shader-playground.html` | 12032 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12030 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12125 |
+| `v2/apps/experimental_ai/nexus.html` | 12075 |
+| `exhibitions/the-arcade/pulse-garden.html` | 12070 |
+| `chrome-extension-build/apps/education/nexus.html` | 12057 |
+| `apps/games/nexus.html` | 12040 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12038 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12038 |
+| `v2/apps/simulations/cellular-multiverse.html` | 12036 |
+| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12035 |
+| `v2/apps/experimental_ai/complete-implementation.html` | 12035 |
