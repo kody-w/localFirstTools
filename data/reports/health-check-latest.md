@@ -1,11 +1,11 @@
 # Health Check Report
 
-_Generated: 2026-12-29T14:18:49.159Z_
+_Generated: 2026-12-30T13:29:25.363Z_
 
 - **Total**: 755
 - **Pass**: 512 (67.8%)
 - **Fail**: 243
-- **Avg load time**: 2687ms
+- **Avg load time**: 2677ms
 
 ## Failing apps
 
@@ -117,13 +117,13 @@ Object.init (http://localhost:8765/webgpu-path-tracer.html:13<br>`pageerror` Can
 
 | App | ms |
 |---|---|
-| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12116 |
-| `chrome-extension-build/apps/quantum-worlds/bioluminescent-ocean-trench.html` | 12077 |
-| `v2/apps/audio_music/audio-reactive-fractal.html` | 12055 |
-| `chrome-extension-build/apps/education/nexus.html` | 12042 |
-| `chrome-extension-build/apps/education/pipboy-interface.html` | 12040 |
-| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12038 |
-| `v2/apps/simulations/nano-banana-chat-app.html` | 12032 |
-| `apps/games/nexus.html` | 12032 |
-| `v2/apps/creative_tools/mind-palace-3d.html` | 12031 |
-| `v2/apps/experimental_ai/nexus.html` | 12030 |
+| `v2/apps/visual_art/3d-particle-physics-simulator.html` | 12129 |
+| `v2/apps/experimental_ai/nexus.html` | 12049 |
+| `chrome-extension-build/apps/education/pipboy-interface.html` | 12037 |
+| `v2/apps/uncategorized/3d-file-explorer.html` | 12036 |
+| `v2/apps/creative_tools/mind-palace-3d.html` | 12034 |
+| `v2/apps/experimental_ai/neural-cellular-automata.html` | 12033 |
+| `v2/apps/experimental_ai/pipboy-interface.html` | 12033 |
+| `v2/apps/audio_music/audio-reactive-fractal.html` | 12032 |
+| `chrome-extension-build/apps/quantum-worlds/impossible-architecture-museum.html` | 12032 |
+| `v2/apps/uncategorized/shader-playground.html` | 12030 |
